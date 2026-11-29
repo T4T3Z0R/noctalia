@@ -28,7 +28,7 @@ jobs:
   check:
     permissions:
       contents: read
-    if: ${{ github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.test_pushover == true) }}
     name: Check upstream release
     runs-on: ubuntu-latest
 

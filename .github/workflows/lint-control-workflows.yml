@@ -55,7 +55,8 @@ jobs:
           actionlint -color \
             .github/workflows/update-custom.yml \
             .github/workflows/lint-control-workflows.yml \
-            .github/workflows/ci.yml
+            .github/workflows/ci.yml \
+            .github/workflows/qualify-control-authority.yml
 
       - name: Validate automation helpers
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.checkout.outcome == 'success' }}
