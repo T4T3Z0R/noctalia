@@ -259,9 +259,62 @@ jobs:
             echo "- Upstream tablet-v2 detected: \`${upstream_support}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+  notify-tablet-support:
+    name: Notify upstream tablet support
+    needs: check
+
+    if: >-
+      github.repository == 'T4T3Z0R/noctalia' &&
+      github.ref == 'refs/heads/main' &&
+      needs.check.outputs.changed == 'true' &&
+      needs.check.outputs.upstream_support == 'true' &&
+      needs.check.outputs.support_already_reported != 'true'
+
+    environment: noctalia-notifications
+
+    permissions: {}
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Deliver tablet-support notification
+        env:
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
+          LATEST_SHA: ${{ needs.check.outputs.latest_sha }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          [[ "$LATEST_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$LATEST_SHA" =~ ^[0-9a-f]{40}$ ]]
+
+          test -n "$PUSHOVER_APP_TOKEN"
+          test -n "$PUSHOVER_USER_KEY"
+
+          response="$(
+            curl --fail --silent --show-error \
+              --retry 3 \
+              --retry-all-errors \
+              --max-time 30 \
+              --form-string "token=${PUSHOVER_APP_TOKEN}" \
+              --form-string "user=${PUSHOVER_USER_KEY}" \
+              --form-string "title=Noctalia upstream tablet support" \
+              --form-string "message=Upstream ${LATEST_TAG} (${LATEST_SHA}) appears to contain tablet-v2 support. Manual patch review required." \
+              --form-string "url=${RUN_URL}" \
+              --form-string "url_title=Open GitHub Actions run" \
+              https://api.pushover.net/1/messages.json
+          )"
+
+          jq -e '.status == 1' <<< "$response" >/dev/null
+
   upstream-support:
     name: Upstream patch review needed
-    needs: check
+    needs:
+      - check
+      - notify-tablet-support
 
     if: >-
       github.repository == 'T4T3Z0R/noctalia' &&
@@ -400,10 +453,8 @@ jobs:
 
           [[ "$LATEST_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 
-          printf '::error::Upstream %s appears to contain tablet-v2 support. The custom pen patch may no longer be needed.\n' \
+          printf '::notice::Upstream %s appears to contain tablet-v2 support. The custom pen patch requires manual review.\n' \
             "$LATEST_TAG"
-
-          exit 1
 
   rebase-candidate:
     name: Prepare credential-free candidate
@@ -425,6 +476,8 @@ jobs:
       candidate_sha: ${{ steps.rebase.outputs.candidate_sha }}
       bundle_sha256: ${{ steps.rebase.outputs.bundle_sha256 }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      review_artifact_id: ${{ steps.upload-review.outputs.artifact-id }}
+      review_manifest_sha256: ${{ steps.rebase.outputs.review_manifest_sha256 }}
 
     steps:
       - name: Checkout trusted control revision
@@ -506,6 +559,67 @@ jobs:
 
           [[ "$bundle_sha256" =~ ^[0-9a-f]{64}$ ]]
 
+          # Generate review evidence from exact Git objects.
+          # Never execute candidate-provided review scripts.
+
+          review_dir="$RUNNER_TEMP/candidate-review"
+          mkdir -m 700 "$review_dir"
+
+          {
+            printf 'production=%s\n' "$CUSTOM_SHA"
+            printf 'candidate=%s\n' "$candidate_sha"
+            printf 'upstream=%s\n' "$LATEST_SHA"
+            printf 'upstream_tag=%s\n' "$LATEST_TAG"
+            printf 'control=%s\n' "$GITHUB_SHA"
+            printf 'bundle_sha256=%s\n' "$bundle_sha256"
+          } > "$review_dir/identity.txt"
+
+          {
+            git --no-pager diff \
+              --no-ext-diff --no-textconv --no-renames --no-color --ignore-submodules=none --submodule=short \
+              --stat "$CUSTOM_SHA" "$candidate_sha" --
+
+            printf '\nChanged paths:\n'
+
+            git --no-pager diff \
+              --no-ext-diff --no-textconv --no-renames --no-color --ignore-submodules=none --submodule=short \
+              --name-status "$CUSTOM_SHA" "$candidate_sha" --
+          } > "$review_dir/changes.txt"
+
+          git --no-pager diff \
+            --no-ext-diff --no-textconv --no-renames --no-color --ignore-submodules=none --submodule=short \
+            --binary --full-index \
+            "$CUSTOM_SHA" "$candidate_sha" -- \
+            > "$review_dir/candidate.patch"
+
+          # Reject oversized review artifacts rather than
+          # silently truncating security-relevant changes.
+          test "$(stat -c '%s' "$review_dir/candidate.patch")" \
+            -le 67108864
+
+          (
+            cd "$review_dir"
+
+            sha256sum \
+              identity.txt \
+              changes.txt \
+              candidate.patch \
+              > SHA256SUMS
+
+            sha256sum --strict -c SHA256SUMS
+          )
+
+          review_manifest_sha256="$(
+            sha256sum "$review_dir/SHA256SUMS"
+          )"
+
+          review_manifest_sha256="${review_manifest_sha256%% *}"
+
+          [[ "$review_manifest_sha256" =~ ^[0-9a-f]{64}$ ]]
+
+          printf 'review_manifest_sha256=%s\n' \
+            "$review_manifest_sha256" >> "$GITHUB_OUTPUT"
+
           {
             printf 'candidate_sha=%s\n' "$candidate_sha"
             printf 'bundle_sha256=%s\n' "$bundle_sha256"
@@ -520,6 +634,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Upload candidate review evidence
+        id: upload-review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: noctalia-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-review/
+          if-no-files-found: error
+          retention-days: 7
 
   validate:
     name: Validate exact candidate source
@@ -605,12 +728,98 @@ jobs:
             "$RUNNER_TEMP/validation-receiver/repository" \
             "$CANDIDATE_SHA"
 
+  approval-ready:
+    name: Notify source promotion approval required
+    needs:
+      - check
+      - rebase-candidate
+      - validate
+
+    if: ${{ github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/main' }}
+
+    environment: noctalia-notifications
+
+    permissions: {}
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Deliver approval-ready notification
+        env:
+          PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
+          LATEST_SHA: ${{ needs.check.outputs.latest_sha }}
+          CUSTOM_SHA: ${{ needs.check.outputs.custom_sha }}
+          CANDIDATE_SHA: ${{ needs.rebase-candidate.outputs.candidate_sha }}
+          BUNDLE_SHA256: ${{ needs.rebase-candidate.outputs.bundle_sha256 }}
+          ARTIFACT_ID: ${{ needs.rebase-candidate.outputs.artifact_id }}
+          REVIEW_ARTIFACT_ID: ${{ needs.rebase-candidate.outputs.review_artifact_id }}
+          REVIEW_MANIFEST_SHA256: ${{ needs.rebase-candidate.outputs.review_manifest_sha256 }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          [[ "$LATEST_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+          for revision in "$LATEST_SHA" "$CUSTOM_SHA" "$CANDIDATE_SHA"
+          do
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          done
+
+          [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$REVIEW_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$REVIEW_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$REVIEW_ARTIFACT_ID" != "$ARTIFACT_ID"
+
+          test -n "$PUSHOVER_APP_TOKEN"
+          test -n "$PUSHOVER_USER_KEY"
+
+          {
+            echo '## Source promotion approval required'
+            echo "- Upstream release: $LATEST_TAG"
+            echo "- Upstream revision: $LATEST_SHA"
+            echo "- Current production: $CUSTOM_SHA"
+            echo "- Validated candidate: $CANDIDATE_SHA"
+            echo "- Candidate bundle SHA256: $BUNDLE_SHA256"
+            echo "- Candidate bundle artifact ID: $ARTIFACT_ID"
+            echo "- Review artifact ID: $REVIEW_ARTIFACT_ID"
+            echo "- Review manifest SHA256: $REVIEW_MANIFEST_SHA256"
+            echo "- Control revision: $GITHUB_SHA"
+            echo "- Review artifact: noctalia-review"
+            echo "- Download the review artifact from this workflow run."
+            echo "- Verify its manifest and inspect the complete patch before approval."
+            echo "- Pay particular attention to workflows and build/test recipes."
+            echo "- Artifacts expire after seven days."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          message="Validated Noctalia ${LATEST_TAG} candidate ${CANDIDATE_SHA} is ready for source promotion review. Open the run to inspect the exact candidate and approve or reject promotion."
+
+          response="$(
+            curl --fail --silent --show-error \
+              --retry 3 \
+              --retry-all-errors \
+              --max-time 30 \
+              --form-string "token=${PUSHOVER_APP_TOKEN}" \
+              --form-string "user=${PUSHOVER_USER_KEY}" \
+              --form-string "title=Noctalia source approval required" \
+              --form-string "message=${message}" \
+              --form-string "url=${RUN_URL}" \
+              --form-string "url_title=Review validated candidate" \
+              https://api.pushover.net/1/messages.json
+          )"
+
+          jq -e '.status == 1' <<< "$response" >/dev/null
+
   promote:
     name: Promote validated candidate
     needs:
       - check
       - rebase-candidate
       - validate
+      - approval-ready
 
     if: ${{ github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/main' }}
 
@@ -776,11 +985,14 @@ jobs:
   notify:
     permissions: {}
     name: Notify via Pushover
+    environment: noctalia-notifications
     needs:
       - check
+      - notify-tablet-support
       - upstream-support
       - rebase-candidate
       - validate
+      - approval-ready
       - promote
 
     if: >-
@@ -788,17 +1000,15 @@ jobs:
       github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/main' && (
           (github.event_name == 'workflow_dispatch' && inputs.test_pushover == true) ||
           needs.check.result == 'failure' ||
-          (
-            needs.check.result == 'success' &&
-            needs.check.outputs.changed == 'true' &&
-            needs.check.outputs.upstream_support == 'true' &&
-            needs.check.outputs.support_already_reported != 'true'
-          ) ||
+          needs.notify-tablet-support.result == 'failure' ||
+          needs.upstream-support.result == 'failure' ||
+          needs.approval-ready.result == 'failure' ||
           needs.rebase-candidate.result == 'failure' ||
           needs.validate.result == 'failure' ||
           needs.promote.result == 'failure'
       )
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Send Pushover notification
@@ -809,7 +1019,9 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           CURRENT_TAG: ${{ needs.check.outputs.current_tag }}
           LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
-          UPSTREAM_SUPPORT: ${{ needs.check.outputs.upstream_support }}
+          TABLET_NOTIFY_RESULT: ${{ needs.notify-tablet-support.result }}
+          MARKER_RESULT: ${{ needs.upstream-support.result }}
+          APPROVAL_NOTIFY_RESULT: ${{ needs.approval-ready.result }}
           REBASE_RESULT: ${{ needs.rebase-candidate.result }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
           PROMOTE_RESULT: ${{ needs.promote.result }}
@@ -831,9 +1043,15 @@ jobs:
           elif [[ "${CHECK_RESULT}" != "success" ]]; then
             title="Noctalia update check FAILED"
             message="The upstream release check failed before an update decision could be made."
-          elif [[ "${UPSTREAM_SUPPORT}" == "true" ]]; then
-            title="Noctalia upstream tablet support"
-            message="Upstream ${LATEST_TAG} appears to contain tablet-v2 support. The custom pen patch was left unchanged and needs manual review."
+          elif [[ "${TABLET_NOTIFY_RESULT}" == "failure" ]]; then
+            title="Noctalia tablet notification FAILED"
+            message="Tablet support was detected in ${LATEST_TAG}, but notification failed. The marker was not published."
+          elif [[ "${MARKER_RESULT}" == "failure" ]]; then
+            title="Noctalia marker publication FAILED"
+            message="Tablet notification was delivered for ${LATEST_TAG}, but marker publication failed. Manual review is required."
+          elif [[ "${APPROVAL_NOTIFY_RESULT}" == "failure" ]]; then
+            title="Noctalia approval notification FAILED"
+            message="Validation passed for ${LATEST_TAG}, but approval notification failed. Production promotion was blocked."
           elif [[ "${REBASE_RESULT}" == "failure" ]]; then
             title="Noctalia custom update FAILED"
             message="Rebase onto ${LATEST_TAG} failed. The existing custom branch remains unchanged."
@@ -845,14 +1063,18 @@ jobs:
             message="Validation passed for ${LATEST_TAG}, but promotion of custom failed. Manual review is required."
           fi
 
-          curl --fail --silent --show-error \
-            --retry 3 \
-            --retry-all-errors \
-            --max-time 30 \
-            --form-string "token=${PUSHOVER_APP_TOKEN}" \
-            --form-string "user=${PUSHOVER_USER_KEY}" \
-            --form-string "title=${title}" \
-            --form-string "message=${message}" \
-            --form-string "url=${RUN_URL}" \
-            --form-string "url_title=Open GitHub Actions run" \
-            https://api.pushover.net/1/messages.json
+          response="$(
+            curl --fail --silent --show-error \
+              --retry 3 \
+              --retry-all-errors \
+              --max-time 30 \
+              --form-string "token=${PUSHOVER_APP_TOKEN}" \
+              --form-string "user=${PUSHOVER_USER_KEY}" \
+              --form-string "title=${title}" \
+              --form-string "message=${message}" \
+              --form-string "url=${RUN_URL}" \
+              --form-string "url_title=Open GitHub Actions run" \
+              https://api.pushover.net/1/messages.json
+          )"
+
+          jq -e '.status == 1' <<< "$response" >/dev/null

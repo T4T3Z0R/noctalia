@@ -238,9 +238,11 @@ class CredentialPolicyTests(unittest.TestCase):
 
         self.assertEqual(set(jobs), {
             "check",
+            "notify-tablet-support",
             "upstream-support",
             "rebase-candidate",
             "validate",
+            "approval-ready",
             "promote",
             "notify",
         })
@@ -254,16 +256,23 @@ class CredentialPolicyTests(unittest.TestCase):
 
         self.assertEqual(
             jobs["promote"]["needs"],
-            ["check", "rebase-candidate", "validate"],
+            [
+                "check",
+                "rebase-candidate",
+                "validate",
+                "approval-ready",
+            ],
         )
 
         self.assertEqual(
             jobs["notify"]["needs"],
             [
                 "check",
+                "notify-tablet-support",
                 "upstream-support",
                 "rebase-candidate",
                 "validate",
+                "approval-ready",
                 "promote",
             ],
         )
@@ -280,7 +289,12 @@ class CredentialPolicyTests(unittest.TestCase):
                 {"contents": "read"},
             )
 
-        self.assertEqual(jobs["notify"]["permissions"], {})
+        for name in (
+            "notify-tablet-support",
+            "approval-ready",
+            "notify",
+        ):
+            self.assertEqual(jobs[name]["permissions"], {})
 
         for name in ("rebase-candidate", "validate"):
             job = jobs[name]
@@ -554,6 +568,16 @@ class CredentialPolicyTests(unittest.TestCase):
             "NOCTALIA_CANDIDATE_APP_PRIVATE_KEY": {
                 ("update-custom.yml", "upstream-support"),
             },
+            "PUSHOVER_APP_TOKEN": {
+                ("update-custom.yml", "notify-tablet-support"),
+                ("update-custom.yml", "approval-ready"),
+                ("update-custom.yml", "notify"),
+            },
+            "PUSHOVER_USER_KEY": {
+                ("update-custom.yml", "notify-tablet-support"),
+                ("update-custom.yml", "approval-ready"),
+                ("update-custom.yml", "notify"),
+            },
         }
 
         actual = {name: set() for name in expected}
@@ -586,6 +610,12 @@ class CredentialPolicyTests(unittest.TestCase):
                     "noctalia-candidate",
                 ("update-custom.yml", "promote"):
                     "noctalia-source-promotion",
+                ("update-custom.yml", "notify-tablet-support"):
+                    "noctalia-notifications",
+                ("update-custom.yml", "approval-ready"):
+                    "noctalia-notifications",
+                ("update-custom.yml", "notify"):
+                    "noctalia-notifications",
             },
         )
 
@@ -883,6 +913,322 @@ class CredentialPolicyTests(unittest.TestCase):
         )
 
 
+
+    def test_notification_sequencing(self):
+        workflow = load_workflow(
+            (WORKFLOWS / "update-custom.yml").read_text()
+        )
+
+        jobs = workflow["jobs"]
+
+        expected = {
+            "notify-tablet-support": "check",
+            "upstream-support": [
+                "check",
+                "notify-tablet-support",
+            ],
+            "approval-ready": [
+                "check",
+                "rebase-candidate",
+                "validate",
+            ],
+            "promote": [
+                "check",
+                "rebase-candidate",
+                "validate",
+                "approval-ready",
+            ],
+        }
+
+        for name, dependencies in expected.items():
+            with self.subTest(job=name):
+                job = jobs[name]
+
+                self.assertEqual(job["needs"], dependencies)
+
+                self.assertNotIn(
+                    "continue-on-error",
+                    job,
+                )
+
+                self.assertNotRegex(
+                    job["if"],
+                    r"\b(always|failure|cancelled)\s*\(",
+                )
+
+                for step in job["steps"]:
+                    self.assertNotIn(
+                        "continue-on-error",
+                        step,
+                    )
+
+        self.assertEqual(
+            canonical_guard(
+                jobs["notify-tablet-support"]["if"]
+            ),
+            canonical_guard(
+                jobs["upstream-support"]["if"]
+            ),
+        )
+
+        stop = find_step(
+            jobs["upstream-support"],
+            "Stop for manual review",
+        )
+
+        self.assertIn("::notice::", stop["run"])
+        self.assertNotIn("exit 1", stop["run"])
+
+        for name in (
+            "notify-tablet-support",
+            "upstream-support",
+            "approval-ready",
+            "rebase-candidate",
+            "validate",
+            "promote",
+        ):
+            self.assertIn(name, jobs["notify"]["needs"])
+
+        for name in (
+            "notify-tablet-support",
+            "upstream-support",
+            "approval-ready",
+        ):
+            self.assertIn(
+                f"needs.{name}.result == 'failure'",
+                jobs["notify"]["if"],
+            )
+
+    def test_notification_credential_isolation(self):
+        workflow = load_workflow(
+            (WORKFLOWS / "update-custom.yml").read_text()
+        )
+
+        jobs = workflow["jobs"]
+
+        consumers = {
+            "notify-tablet-support":
+                "Deliver tablet-support notification",
+            "approval-ready":
+                "Deliver approval-ready notification",
+            "notify":
+                "Send Pushover notification",
+        }
+
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                if name not in consumers:
+                    self.assertNotIn("PUSHOVER_APP_TOKEN", str(job))
+                    self.assertNotIn("PUSHOVER_USER_KEY", str(job))
+                    continue
+
+                self.assertEqual(
+                    job["environment"],
+                    "noctalia-notifications",
+                )
+
+                self.assertEqual(job["permissions"], {})
+                self.assertEqual(len(job["steps"]), 1)
+
+                step = find_step(job, consumers[name])
+
+                self.assertNotIn("uses", step)
+                self.assertNotIn("${{", step["run"])
+
+                self.assertEqual(
+                    step["env"]["PUSHOVER_APP_TOKEN"],
+                    "${{ secrets.PUSHOVER_APP_TOKEN }}",
+                )
+
+                self.assertEqual(
+                    step["env"]["PUSHOVER_USER_KEY"],
+                    "${{ secrets.PUSHOVER_USER_KEY }}",
+                )
+
+                for forbidden in (
+                    "CUSTOM_BRANCH_TOKEN",
+                    "CUSTOM_GIT_TOKEN",
+                    "NOCTALIA_CANDIDATE_APP_PRIVATE_KEY",
+                    "authenticated_git",
+                ):
+                    self.assertNotIn(forbidden, str(job))
+
+                run = step["run"]
+
+                self.assertIn("set -euo pipefail", run)
+                self.assertIn("curl --fail", run)
+                self.assertIn(
+                    "https://api.pushover.net/1/messages.json",
+                    run,
+                )
+
+                self.assertIn(
+                    """jq -e '.status == 1'""",
+                    run,
+                )
+
+                self.assertLess(
+                    run.index("curl --fail"),
+                    run.index("jq -e"),
+                )
+
+                self.assertNotIn("|| true", run)
+
+    def test_approval_notification_identity(self):
+        workflow = load_workflow(
+            (WORKFLOWS / "update-custom.yml").read_text()
+        )
+
+        step = find_step(
+            workflow["jobs"]["approval-ready"],
+            "Deliver approval-ready notification",
+        )
+
+        expected = {
+            "LATEST_TAG":
+                "${{ needs.check.outputs.latest_tag }}",
+            "LATEST_SHA":
+                "${{ needs.check.outputs.latest_sha }}",
+            "CUSTOM_SHA":
+                "${{ needs.check.outputs.custom_sha }}",
+            "CANDIDATE_SHA":
+                "${{ needs.rebase-candidate.outputs.candidate_sha }}",
+            "BUNDLE_SHA256":
+                "${{ needs.rebase-candidate.outputs.bundle_sha256 }}",
+            "ARTIFACT_ID":
+                "${{ needs.rebase-candidate.outputs.artifact_id }}",
+        }
+
+        for name, expression in expected.items():
+            self.assertEqual(step["env"][name], expression)
+
+            self.assertIn(
+                f"${name}",
+                step["run"],
+            )
+
+        self.assertIn(
+            "${CANDIDATE_SHA}",
+            step["run"],
+        )
+
+        self.assertIn(
+            "$GITHUB_STEP_SUMMARY",
+            step["run"],
+        )
+
+        self.assertNotIn(
+            "needs.validate.outputs",
+            str(step),
+        )
+
+
+
+    def test_candidate_review_artifact(self):
+        workflow = load_workflow(
+            (WORKFLOWS / "update-custom.yml").read_text()
+        )
+
+        jobs = workflow["jobs"]
+        rebase = jobs["rebase-candidate"]
+
+        prepare = find_step(
+            rebase,
+            "Prepare exact candidate and export bundle",
+        )
+
+        upload = find_step(
+            rebase,
+            "Upload candidate review evidence",
+        )
+
+        self.assertEqual(upload["id"], "upload-review")
+
+        self.assertEqual(
+            upload["uses"],
+            "actions/upload-artifact@"
+            "ea165f8d65b6e75b540449e92b4886f43607fa02",
+        )
+
+        self.assertEqual(
+            upload["with"]["path"],
+            "${{ runner.temp }}/candidate-review/",
+        )
+
+        self.assertEqual(
+            upload["with"]["if-no-files-found"],
+            "error",
+        )
+
+        self.assertEqual(
+            rebase["outputs"]["review_artifact_id"],
+            "${{ steps.upload-review.outputs.artifact-id }}",
+        )
+
+        self.assertEqual(
+            rebase["outputs"]["review_manifest_sha256"],
+            "${{ steps.rebase.outputs.review_manifest_sha256 }}",
+        )
+
+        self.assertLess(
+            rebase["steps"].index(prepare),
+            rebase["steps"].index(upload),
+        )
+
+        run = prepare["run"]
+
+        for required in (
+            "--no-ext-diff",
+            "--no-textconv",
+            "--binary --full-index",
+            '"$CUSTOM_SHA" "$candidate_sha" --',
+            "identity.txt",
+            "changes.txt",
+            "candidate.patch",
+            "sha256sum --strict -c SHA256SUMS",
+            "67108864",
+        ):
+            self.assertIn(required, run)
+
+        approval = find_step(
+            jobs["approval-ready"],
+            "Deliver approval-ready notification",
+        )
+
+        self.assertEqual(
+            approval["env"]["REVIEW_ARTIFACT_ID"],
+            "${{ needs.rebase-candidate.outputs.review_artifact_id }}",
+        )
+
+        self.assertEqual(
+            approval["env"]["REVIEW_MANIFEST_SHA256"],
+            "${{ needs.rebase-candidate.outputs.review_manifest_sha256 }}",
+        )
+
+        self.assertIn(
+            'test "$REVIEW_ARTIFACT_ID" != "$ARTIFACT_ID"',
+            approval["run"],
+        )
+
+        self.assertIn(
+            "$REVIEW_MANIFEST_SHA256",
+            approval["run"],
+        )
+
+        # Promotion remains bound exclusively to the
+        # original independently reconstructed bundle.
+
+        self.assertNotIn(
+            "review_artifact_id",
+            str(jobs["promote"]),
+        )
+
+        self.assertNotIn(
+            "review_artifact_id",
+            str(jobs["validate"]),
+        )
+
+
 POLICY_BRANCH = "control"
 
 
@@ -927,6 +1273,12 @@ if POLICY_BRANCH == "control":
     GUARDS.update({
         ("update-aur-package.yml", "aur-sync"): UPSTREAM,
         ("update-custom.yml", "check"): FORK_MAIN,
+        ("update-custom.yml", "notify-tablet-support"):
+            FORK_MAIN
+            + " && needs.check.outputs.changed == 'true'"
+            + " && needs.check.outputs.upstream_support == 'true'"
+            + " && needs.check.outputs.support_already_reported != 'true'",
+        ("update-custom.yml", "approval-ready"): FORK_MAIN,
         ("update-custom.yml", "upstream-support"):
             FORK_MAIN
             + " && needs.check.outputs.changed == 'true'"
@@ -943,11 +1295,9 @@ if POLICY_BRANCH == "control":
             " (github.event_name == 'workflow_dispatch' && "
             "inputs.test_pushover == true) ||"
             " needs.check.result == 'failure' ||"
-            " ( needs.check.result == 'success' &&"
-            " needs.check.outputs.changed == 'true' &&"
-            " needs.check.outputs.upstream_support == 'true' &&"
-            " needs.check.outputs.support_already_reported != 'true'"
-            " ) ||"
+            " needs.notify-tablet-support.result == 'failure' ||"
+            " needs.upstream-support.result == 'failure' ||"
+            " needs.approval-ready.result == 'failure' ||"
             " needs.rebase-candidate.result == 'failure' ||"
             " needs.validate.result == 'failure' ||"
             " needs.promote.result == 'failure' )",
@@ -964,9 +1314,14 @@ if POLICY_BRANCH == "control":
         )
     })
 
-    EXPLICIT_PERMISSIONS[
-        ("update-custom.yml", "notify")
-    ] = {}
+    EXPLICIT_PERMISSIONS.update({
+        ("update-custom.yml", name): {}
+        for name in (
+            "notify-tablet-support",
+            "approval-ready",
+            "notify",
+        )
+    })
 
 elif POLICY_BRANCH == "custom":
     WRITERS.update({
