@@ -314,6 +314,144 @@ class NativeCandidateReviewTests(unittest.TestCase):
             "",
         )
 
+    def test_identical_tree_review(self):
+        result = self.generate({
+            "candidate_sha": self.production,
+        })
+
+        self.require_success(result)
+        self.verify_manifest()
+
+        self.assertEqual(
+            (self.review / "candidate.patch").read_bytes(),
+            b"",
+        )
+
+        self.assertIn(
+            "PASS: Review patch reconstructs exact candidate tree.",
+            result.stdout,
+        )
+
+        self.assertEqual(
+            list(self.runner.glob("review-index.*")),
+            [],
+        )
+
+    def test_runtime_reconstruction_failure(self):
+        # Inject a mismatch into the extracted operational
+        # source to prove manifest publication fails closed.
+        self.assertEqual(
+            self.review_source.count(
+                'test "$reconstructed_tree" = "$expected_tree"'
+            ),
+            1,
+        )
+
+        self.review_source = self.review_source.replace(
+            'test "$reconstructed_tree" = "$expected_tree"',
+            'test "$reconstructed_tree" = '
+            '0000000000000000000000000000000000000000',
+            1,
+        )
+
+        result = self.generate()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(
+            (self.review / "SHA256SUMS").exists()
+        )
+
+        self.assertEqual(
+            list(self.runner.glob("review-index.*")),
+            [],
+        )
+
+    def test_unusual_paths_and_gitlinks_in_bare_repository(self):
+        unusual = "review path" + chr(9) + "tab" + chr(10) + "line"
+
+        self.git("mv", "source.txt", unusual)
+
+        self.git(
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{self.production},fixture-submodule",
+        )
+
+        self.git("commit", "-m", "Unusual paths and Gitlink")
+
+        self.production = self.git("rev-parse", "HEAD")
+
+        self.write(unusual, b"modified unusual path\n")
+        self.write("another path.txt", b"new path\n")
+
+        self.git("add", "--", unusual, "another path.txt")
+
+        self.git(
+            "update-index",
+            "--cacheinfo",
+            f"160000,{self.candidate},fixture-submodule",
+        )
+
+        self.git("commit", "-m", "Change unusual path and Gitlink")
+
+        self.candidate = self.git("rev-parse", "HEAD")
+
+        bare = self.root / "review.git"
+
+        self.git("clone", "--bare", str(self.repository), str(bare))
+
+        self.repository = bare
+
+        self.assertEqual(
+            self.git("rev-parse", "--is-bare-repository"),
+            "true",
+        )
+
+        result = self.generate()
+
+        self.require_success(result)
+        self.verify_manifest()
+
+        self.assertIn(
+            "PASS: Review patch reconstructs exact candidate tree.",
+            result.stdout,
+        )
+
+        patch = (self.review / "candidate.patch").read_text()
+
+        self.assertIn("fixture-submodule", patch)
+        self.assertIn("Subproject commit", patch)
+        self.assertIn("another path.txt", patch)
+
+        self.assertEqual(
+            list(self.runner.glob("review-index.*")),
+            [],
+        )
+
+    def test_review_size_rejection(self):
+        # Exercise the actual rejection path with a small
+        # synthetic limit rather than allocate a 64 MiB patch.
+        self.assertEqual(
+            self.review_source.count("-le 67108864"),
+            1,
+        )
+
+        self.review_source = self.review_source.replace(
+            "-le 67108864",
+            "-le 1",
+            1,
+        )
+
+        result = self.generate()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(
+            (self.review / "SHA256SUMS").exists()
+        )
+
     def test_identity_and_security_relevant_changes(self):
         result = self.generate()
 

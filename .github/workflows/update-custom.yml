@@ -445,6 +445,13 @@ jobs:
             "$MARKER_SHA:$ref" \
             "--force-with-lease=$ref:$EXPECTED_PREVIOUS"
 
+          observed_record="$(git ls-remote --refs origin "$ref")"
+          expected_record="${MARKER_SHA}"$'\t'"${ref}"
+
+          test "$observed_record" = "$expected_record"
+
+          echo 'PASS: Exact upstream marker publication verified.'
+
       - name: Stop for manual review
         env:
           LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
@@ -596,6 +603,28 @@ jobs:
           # silently truncating security-relevant changes.
           test "$(stat -c '%s' "$review_dir/candidate.patch")" \
             -le 67108864
+
+          # Prove the review patch reconstructs the exact
+          # candidate tree before publishing its manifest.
+          (
+            reconstruction="$(mktemp -d "$RUNNER_TEMP/review-index.XXXXXXXX")"
+            trap 'rm -rf -- "$reconstruction"' EXIT
+
+            export GIT_INDEX_FILE="$reconstruction/index"
+
+            git read-tree "$CUSTOM_SHA"
+
+            if [[ -s "$review_dir/candidate.patch" ]]; then
+              git apply --cached --binary "$review_dir/candidate.patch"
+            fi
+
+            reconstructed_tree="$(git write-tree)"
+            expected_tree="$(git rev-parse --verify "$candidate_sha^{tree}")"
+
+            test "$reconstructed_tree" = "$expected_tree"
+
+            echo 'PASS: Review patch reconstructs exact candidate tree.'
+          )
 
           (
             cd "$review_dir"

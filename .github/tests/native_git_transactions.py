@@ -36,6 +36,14 @@ def workflow_step(job, name):
 promotion = workflow_step("promote", "Update custom branch")
 discovery = workflow_step("check", "Compare releases")
 
+marker_prepare = workflow_step(
+    "upstream-support", "Resolve detected upstream release"
+)
+
+marker_publish = workflow_step(
+    "upstream-support", "Record exact upstream marker"
+)
+
 for variable in (
     "CUSTOM_BRANCH_TOKEN",
     "CUSTOM_GIT_TOKEN",
@@ -159,6 +167,19 @@ if args and args[0] == "push":
     race = os.environ.get("FIXTURE_RACE", "")
     refspec = args[2] if len(args) > 2 else ""
 
+    if race == "marker" and refspec.endswith(
+        ":refs/heads/automation/upstream-tablet-detected"
+    ):
+        subprocess.run(
+            [
+                real, "-C", os.environ["FIXTURE_REMOTE"],
+                "update-ref",
+                "refs/heads/automation/upstream-tablet-detected",
+                os.environ["FIXTURE_OTHER"],
+            ],
+            check=True,
+        )
+
     if race == "archive" and ":refs/heads/archive/" in refspec:
         ref = refspec.split(":", 1)[1]
 
@@ -192,6 +213,33 @@ if any(arg in ("fetch", "push", "ls-remote") for arg in args):
         + ".insteadOf=https://github.com/noctalia-dev/noctalia.git",
         *args,
     ]
+
+if (
+    os.environ.get("FIXTURE_RACE") == "marker-readback"
+    and "push" in args
+    and any(
+        arg.endswith(
+            ":refs/heads/automation/upstream-tablet-detected"
+        )
+        for arg in args
+    )
+):
+    result = subprocess.run([real, *args])
+
+    if result.returncode != 0:
+        sys.exit(result.returncode)
+
+    subprocess.run(
+        [
+            real, "-C", os.environ["FIXTURE_REMOTE"],
+            "update-ref",
+            "refs/heads/automation/upstream-tablet-detected",
+            os.environ["FIXTURE_OTHER"],
+        ],
+        check=True,
+    )
+
+    sys.exit(0)
 
 os.execv(real, [real, *args])
 '''
@@ -472,6 +520,181 @@ os.execv(real, [real, *args])
 
     print("PASS: Real production lease rejects concurrent mutation.")
     print("PASS: Verified rollback archive survives failed promotion.")
+
+    marker_ref = "refs/heads/automation/upstream-tablet-detected"
+
+    def run_marker(label, observed, race=""):
+        scratch = root / label
+        scratch.mkdir()
+
+        repository = scratch / "repository"
+        repository.mkdir()
+
+        git(repository, "init", "--template=")
+
+        git(
+            repository,
+            "fetch", "--no-tags", str(seed), latest,
+        )
+
+        git(repository, "checkout", "--detach", "FETCH_HEAD")
+
+        git(
+            repository,
+            "remote", "add", "origin",
+            "https://github.com/T4T3Z0R/noctalia.git",
+        )
+
+        # Use the actual trusted control helpers.
+        scripts = repository / ".github/scripts"
+        scripts.mkdir(parents=True)
+
+        for name in (
+            "upstream-marker.sh",
+            "authenticated-git.sh",
+        ):
+            shutil.copyfile(
+                ROOT / ".github/scripts" / name,
+                scripts / name,
+            )
+
+        output = scratch / "outputs"
+        output.touch()
+
+        environment = dict(fixture_env)
+
+        environment.update({
+            "GITHUB_WORKSPACE": str(repository),
+            "GITHUB_SHA": latest,
+            "GITHUB_OUTPUT": str(output),
+            "LATEST_TAG": "v2.0.0",
+            "EXPECTED_SHA": latest,
+            "OBSERVED_MARKER": observed,
+            "FIXTURE_RACE": "",
+        })
+
+        prepared = execute(
+            ["bash", "-e", "-o", "pipefail", "-c", marker_prepare],
+            repository,
+            environment,
+        )
+
+        if prepared.returncode != 0:
+            return prepared, None, None
+
+        values = dict(
+            line.split("=", 1)
+            for line in output.read_text().splitlines()
+        )
+
+        assert set(values) == {"sha", "previous"}
+
+        environment.update({
+            "MARKER_SHA": values["sha"],
+            "EXPECTED_PREVIOUS": values["previous"],
+            "CUSTOM_GIT_TOKEN": "synthetic-noncredential",
+            "CUSTOM_GIT_ROLE": "marker",
+            "FIXTURE_RACE": race,
+        })
+
+        published = execute(
+            ["bash", "-e", "-o", "pipefail", "-c", marker_publish],
+            repository,
+            environment,
+        )
+
+        return prepared, published, values["sha"]
+
+    reset_remote()
+
+    git(remote, "update-ref", "-d", marker_ref)
+
+    prepared, published, created = run_marker(
+        "marker-create", "absent"
+    )
+
+    assert prepared.returncode == 0, prepared.stderr
+    assert published.returncode == 0, published.stderr
+    assert read_ref(marker_ref) == created
+
+    assert (
+        "PASS: Exact upstream marker publication verified."
+        in published.stdout
+    )
+
+    print("PASS: Native marker creation and exact readback.")
+
+    git(remote, "update-ref", marker_ref, base)
+
+    prepared, published, created = run_marker(
+        "marker-replace", base
+    )
+
+    assert prepared.returncode == 0, prepared.stderr
+    assert published.returncode == 0, published.stderr
+    assert read_ref(marker_ref) == created
+
+    print("PASS: Native marker replacement with exact lease.")
+
+    git(remote, "update-ref", marker_ref, other)
+
+    prepared, published, _ = run_marker(
+        "marker-stale", base
+    )
+
+    assert prepared.returncode != 0
+    assert published is None
+    assert "Marker changed after release discovery." in prepared.stderr
+    assert read_ref(marker_ref) == other
+
+    print("PASS: Stale marker observation rejected before publication.")
+
+    git(remote, "update-ref", "-d", marker_ref)
+
+    prepared, published, _ = run_marker(
+        "marker-create-race", "absent", race="marker"
+    )
+
+    assert prepared.returncode == 0, prepared.stderr
+    assert published.returncode != 0
+    assert read_ref(marker_ref) == other
+
+    print("PASS: Concurrent marker creation rejected by real Git lease.")
+
+    git(remote, "update-ref", marker_ref, base)
+
+    prepared, published, _ = run_marker(
+        "marker-update-race", base, race="marker"
+    )
+
+    assert prepared.returncode == 0, prepared.stderr
+    assert published.returncode != 0
+    assert read_ref(marker_ref) == other
+
+    print("PASS: Concurrent marker replacement rejected by real Git lease.")
+
+    git(remote, "update-ref", "-d", marker_ref)
+
+    prepared, published, created = run_marker(
+        "marker-readback-race", "absent", race="marker-readback"
+    )
+
+    assert prepared.returncode == 0, prepared.stderr
+    assert published.returncode != 0
+    assert created != other
+    assert read_ref(marker_ref) == other
+
+    assert (
+        "PASS: Exact upstream marker publication verified."
+        not in published.stdout
+    )
+
+    print("PASS: Post-push marker identity mismatch fails closed.")
+
+    assert read_ref(production_ref) == old
+    assert read_ref(archive_ref) is None
+
+    print("PASS: Marker transactions preserve unrelated production refs.")
 
 print("PASS: Native Git discovery and transaction qualification.")
 print("No network transport or real credentials used.")

@@ -63,11 +63,12 @@ case "$mode" in
             exit 0
         fi
 
-        entries="$(safe_git ls-tree -r "$marker")"
+        empty_tree="$(safe_git hash-object -t tree --stdin < /dev/null)"
+        marker_tree="$(safe_git rev-parse --verify "$marker^{tree}")"
         ancestry="$(safe_git rev-list --parents -n 1 "$marker")"
         observed="$(safe_git show -s --format=%B "$marker")"
 
-        if [[ -z "$entries" &&
+        if [[ "$marker_tree" == "$empty_tree" &&
               "$ancestry" == "$marker" &&
               "$observed" == "$message" ]]
         then

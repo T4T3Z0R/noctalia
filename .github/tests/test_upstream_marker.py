@@ -60,7 +60,9 @@ with tempfile.TemporaryDirectory() as temporary:
 
     assert created != upstream
     assert git("cat-file", "-t", created) == "commit"
-    assert git("ls-tree", "-r", created) == ""
+    assert git("rev-parse", f"{created}^{{tree}}") == git(
+        "mktree", input=""
+    )
     assert git("rev-list", "--parents", "-n", "1", created) == created
 
     print("PASS: Marker has no files, workflows or parents.")
@@ -91,6 +93,29 @@ with tempfile.TemporaryDirectory() as temporary:
     print("PASS: Marker containing source files rejected.")
 
     empty_tree = git("mktree", input="")
+
+    # An empty recursive listing is not proof that
+    # the root tree itself contains no entries.
+    nested_tree = git(
+        "mktree",
+        input=(
+            f"040000 tree {empty_tree}"
+            + chr(9)
+            + "empty-directory"
+            + chr(10)
+        ),
+    )
+
+    invalid = git(
+        "commit-tree", nested_tree,
+        input=message + chr(10),
+    )
+
+    assert git("ls-tree", "-r", invalid) == ""
+    assert nested_tree != empty_tree
+    assert marker("matches", upstream, invalid) == "false"
+
+    print("PASS: Marker containing an empty subtree rejected.")
 
     invalid = git(
         "commit-tree", empty_tree, "-p", upstream,
