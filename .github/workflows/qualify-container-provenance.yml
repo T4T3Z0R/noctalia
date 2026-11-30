@@ -56,11 +56,54 @@ jobs:
           sed '/    - run:/a\        cache-mode: write' \
             valid.yml > invalid-step.yml
 
-          sed 's/echo valid/echo "$UNDEFINED_VARIABLE"/' \
-            valid.yml > invalid-shell.yml
+          cat > invalid.sh <<'FIXTURE'
+          #!/usr/bin/env bash
+          value='multiple words'
+          echo $value
+          FIXTURE
+
+          cat > valid.sh <<'FIXTURE'
+          #!/usr/bin/env bash
+          value='multiple words'
+          echo "$value"
+          FIXTURE
+
+          cat > invalid-shell.yml <<'FIXTURE'
+          name: Invalid shell
+          on: push
+          permissions: {}
+          cache-mode: none
+          jobs:
+            test:
+              runs-on: ubuntu-24.04
+              cache-mode: none
+              steps:
+                - shell: bash
+                  run: |
+                    value='multiple words'
+                    echo $value
+          FIXTURE
+
+          echo '=== STANDALONE SHELLCHECK CONTROLS ==='
+
+          command -v shellcheck
+
+          status=0
+          shellcheck invalid.sh > standalone-invalid.log 2>&1 || status=$?
+          cat standalone-invalid.log
+
+          test "$status" -eq 1
+          grep -F 'SC2086' standalone-invalid.log
+
+          echo 'PASS: Standalone ShellCheck detects SC2086.'
+
+          shellcheck valid.sh
+
+          echo 'PASS: Standalone ShellCheck accepts corrected script.'
 
           lint() {
             actionlint -no-color \
+              -shellcheck "$(command -v shellcheck)" \
               -ignore 'unexpected key "cache-mode" for "(workflow|job)" section\.' \
               "$1"
           }
@@ -99,14 +142,15 @@ jobs:
 
           echo '=== SHELLCHECK NEGATIVE CONTROL ==='
 
-          if lint invalid-shell.yml > invalid-shell.log 2>&1; then
-            echo 'STOP: ShellCheck violation accepted.'
-            exit 1
-          fi
+          status=0
+          lint invalid-shell.yml > invalid-shell.log 2>&1 || status=$?
 
           cat invalid-shell.log
 
-          grep -F 'SC2154' invalid-shell.log
+          test "$status" -eq 1
+
+          grep -F 'SC2086' invalid-shell.log
+          grep -F '[shellcheck]' invalid-shell.log
 
           echo 'PASS: ShellCheck diagnostics preserved.'
 
