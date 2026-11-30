@@ -24,6 +24,8 @@ env:
   CUSTOM_BRANCH: custom
   TABLET_MARKER_BRANCH: automation/upstream-tablet-detected
 
+cache-mode: none
+
 jobs:
   check:
     permissions:

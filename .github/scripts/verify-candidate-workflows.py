@@ -9,11 +9,11 @@ import sys
 
 APPROVED = {
     b".github/workflows/build-arch-package.yml":
-        "53dde171eb4cb284cce9a21188879b11448003b87c852dcdf87fd8884c6f907f",
+        "08e44c7fe0b339b332c7605c9c4076804dd22c01c42564cb47bf9d6f4fe0ba38",
     b".github/workflows/ci.yml":
-        "fbff6cd730c4e641971fb7fff0608325350d98b2ce38e13df0d7e0d708194207",
+        "ccf4f1a6eb9f0777f0099a9b1c6a2f22902b587a49fbcf3ee6033ac567edac96",
     b".github/workflows/lint-custom-workflows.yml":
-        "6c32122fbe425ab8006fefe7c3d77a25c45047852e5d2a2dc55e5dc1cbfd3d19",
+        "2fbcebaa5c549aef1aa68ae46abe19dcb283ce5805160e5982693b1da9becd86",
 }
 
 

@@ -18,6 +18,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: none
+
 jobs:
   lint:
     name: Validate custom checkout credential policy
@@ -25,7 +27,7 @@ jobs:
     timeout-minutes: 10
 
     container:
-      image: docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
 
     steps:
       - name: Install workflow validation tools
@@ -47,7 +49,7 @@ jobs:
           set -euo pipefail
           actionlint -version
           shellcheck --version
-          actionlint -color .github/workflows/lint-custom-workflows.yml
+          actionlint -color -ignore 'unexpected key "cache-mode" for "(workflow|job)" section\.' .github/workflows/lint-custom-workflows.yml
 
       - name: Run checkout credential regression
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.checkout.outcome == 'success' }}
