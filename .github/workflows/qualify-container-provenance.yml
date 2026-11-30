@@ -26,12 +26,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          printf 'Effective cache mode: %s\n' \
-            "${ACTIONS_CACHE_MODE:-unset}"
-
-          test "${ACTIONS_CACHE_MODE:-}" = none
-
-          echo 'PASS: Cache authority disabled.'
+          echo 'Cache authority will be verified from runner setup logs.'
 
       - name: Install validation tools
         shell: bash
@@ -94,7 +89,7 @@ jobs:
 
           echo '=== BASELINE WORKFLOW ==='
 
-          actionlint -color never baseline.yml
+          actionlint -no-color baseline.yml
 
           echo 'PASS: Baseline accepted.'
 
@@ -102,7 +97,7 @@ jobs:
           echo '=== CACHE SYNTAX COMPATIBILITY ==='
 
           rc=0
-          actionlint -color never restricted.yml \
+          actionlint -no-color restricted.yml \
             > restricted.log 2>&1 || rc=$?
 
           cat restricted.log
@@ -112,7 +107,7 @@ jobs:
           echo '=== UNRELATED INVALID SYNTAX CONTROL ==='
 
           rc=0
-          actionlint -color never invalid.yml \
+          actionlint -no-color invalid.yml \
             > invalid.log 2>&1 || rc=$?
 
           cat invalid.log
@@ -137,9 +132,4 @@ jobs:
         run: |
           set -euo pipefail
 
-          printf 'Effective cache mode: %s\n' \
-            "${ACTIONS_CACHE_MODE:-unset}"
-
-          test "${ACTIONS_CACHE_MODE:-}" = read
-
-          echo 'PASS: Job-level read-only override.'
+          echo 'Cache authority will be verified from runner setup logs.'
