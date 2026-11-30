@@ -1,0 +1,120 @@
+name: Qualify W01-D6 container provenance
+
+on:
+  push:
+    branches:
+      - qualification/w01-d6-container-provenance
+
+permissions: {}
+
+jobs:
+  verify-arch-publisher:
+    name: Verify Arch publisher signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install authenticated Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.6
+          install-dir: $HOME/.cosign
+          use-sudo: 'false'
+
+      - name: Verify exact verifier identity
+        run: |
+          set -euo pipefail
+
+          test "$(uname -m)" = x86_64
+
+          verifier="$(command -v cosign)"
+
+          test "$verifier" = "$HOME/.cosign/cosign"
+
+          printf '%s  %s\n' \
+            318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 \
+            "$verifier" |
+            sha256sum --strict -c -
+
+          cosign version
+
+          echo 'PASS: Exact Cosign executable verified.'
+
+      - name: Verify Arch project publisher signatures
+        run: |
+          set -euo pipefail
+
+          digest=sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
+
+          identity='^https://gitlab\.archlinux\.org/archlinux/archlinux-docker//\.gitlab-ci\.yml@refs/tags/v[0-9]+\.0\.[0-9]+$'
+
+          issuer=https://gitlab.archlinux.org
+
+          for repository in \
+            docker.io/archlinux/archlinux \
+            quay.io/archlinux/archlinux
+          do
+            echo
+            echo "=== VERIFY $repository@$digest ==="
+
+            cosign verify \
+              --certificate-identity-regexp "$identity" \
+              --certificate-oidc-issuer "$issuer" \
+              "$repository@$digest"
+
+            echo "PASS: Publisher signature: $repository"
+          done
+
+      - name: Reject incorrect publisher identity
+        run: |
+          set -euo pipefail
+
+          image=docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
+
+          if cosign verify \
+            --certificate-identity 'https://example.invalid/untrusted' \
+            --certificate-oidc-issuer 'https://gitlab.archlinux.org' \
+            "$image"
+          then
+            echo 'FAIL: Incorrect certificate identity accepted.'
+            exit 1
+          fi
+
+          echo 'PASS: Incorrect certificate identity rejected.'
+
+      - name: Reject incorrect OIDC issuer
+        run: |
+          set -euo pipefail
+
+          image=docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
+
+          identity='^https://gitlab\.archlinux\.org/archlinux/archlinux-docker//\.gitlab-ci\.yml@refs/tags/v[0-9]+\.0\.[0-9]+$'
+
+          if cosign verify \
+            --certificate-identity-regexp "$identity" \
+            --certificate-oidc-issuer 'https://example.invalid' \
+            "$image"
+          then
+            echo 'FAIL: Incorrect OIDC issuer accepted.'
+            exit 1
+          fi
+
+          echo 'PASS: Incorrect OIDC issuer rejected.'
+
+      - name: Reconfirm positive verification
+        run: |
+          set -euo pipefail
+
+          identity='^https://gitlab\.archlinux\.org/archlinux/archlinux-docker//\.gitlab-ci\.yml@refs/tags/v[0-9]+\.0\.[0-9]+$'
+
+          cosign verify \
+            --certificate-identity-regexp "$identity" \
+            --certificate-oidc-issuer 'https://gitlab.archlinux.org' \
+            'docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c'
+
+          echo 'PASS: Positive publisher verification reconfirmed.'
