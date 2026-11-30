@@ -1,4 +1,4 @@
-name: Qualify W01-D6 cache authority
+name: Qualify W01-D6 Actionlint exception
 
 on:
   push:
@@ -10,10 +10,10 @@ permissions: {}
 cache-mode: none
 
 jobs:
-  verify-cache-disabled:
-    name: Verify disabled cache authority
+  qualify:
+    name: Qualify narrow Actionlint exception
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     container:
       image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
@@ -21,47 +21,24 @@ jobs:
     permissions: {}
 
     steps:
-      - name: Verify effective cache mode
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo 'Cache authority will be verified from runner setup logs.'
-
       - name: Install validation tools
-        shell: bash
         run: |
-          set -euo pipefail
-
           pacman -Syu --noconfirm --needed \
-            actionlint shellcheck python python-yaml
-
-          actionlint --version
+            actionlint shellcheck
+          actionlint -version
           shellcheck --version
 
-      - name: Qualify actionlint compatibility
+      - name: Verify narrow exception and negative controls
         shell: bash
         run: |
           set -euo pipefail
 
-          temporary="$(mktemp -d)"
-          trap 'rm -rf -- "$temporary"' EXIT
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          cd "$scratch"
 
-          cd "$temporary"
-
-          cat > baseline.yml <<'FIXTURE'
-          name: Baseline
-          on: push
-          permissions: {}
-          jobs:
-            test:
-              runs-on: ubuntu-24.04
-              steps:
-                - run: echo baseline
-          FIXTURE
-
-          cat > restricted.yml <<'FIXTURE'
-          name: Restricted
+          cat > valid.yml <<'FIXTURE'
+          name: Valid
           on: push
           permissions: {}
           cache-mode: none
@@ -70,66 +47,71 @@ jobs:
               runs-on: ubuntu-24.04
               cache-mode: none
               steps:
-                - run: echo restricted
+                - run: echo valid
           FIXTURE
 
-          cat > invalid.yml <<'FIXTURE'
-          name: Invalid
-          on: push
-          permissions: {}
-          cache-mode: none
-          jobs:
-            test:
-              runs-on: ubuntu-24.04
-              cache-mode: none
-              unexpected-invalid-property: true
-              steps:
-                - run: echo invalid
-          FIXTURE
+          sed '/    runs-on:/a\    unexpected-invalid-property: true' \
+            valid.yml > invalid.yml
 
-          echo '=== BASELINE WORKFLOW ==='
+          sed '/    - run:/a\        cache-mode: write' \
+            valid.yml > invalid-step.yml
 
-          actionlint -no-color baseline.yml
+          sed 's/echo valid/echo "$UNDEFINED_VARIABLE"/' \
+            valid.yml > invalid-shell.yml
 
-          echo 'PASS: Baseline accepted.'
+          lint() {
+            actionlint -no-color \
+              -ignore 'unexpected key "cache-mode" for "(workflow|job)" section\.' \
+              "$1"
+          }
 
-          echo
-          echo '=== CACHE SYNTAX COMPATIBILITY ==='
+          echo '=== POSITIVE CONTROL ==='
 
-          rc=0
-          actionlint -no-color restricted.yml \
-            > restricted.log 2>&1 || rc=$?
+          lint valid.yml
 
-          cat restricted.log
-          echo "Exit status: $rc"
+          echo 'PASS: Approved cache syntax accepted.'
 
-          echo
-          echo '=== UNRELATED INVALID SYNTAX CONTROL ==='
+          echo '=== UNRELATED PROPERTY NEGATIVE CONTROL ==='
 
-          rc=0
-          actionlint -no-color invalid.yml \
-            > invalid.log 2>&1 || rc=$?
+          if lint invalid.yml > invalid.log 2>&1; then
+            echo 'STOP: Unrelated invalid property accepted.'
+            exit 1
+          fi
 
           cat invalid.log
-          echo "Exit status: $rc"
-
-          test "$rc" -ne 0
 
           grep -F 'unexpected-invalid-property' invalid.log
 
-          echo 'PASS: Unrelated invalid syntax rejected.'
+          echo 'PASS: Unrelated syntax error rejected.'
 
-  verify-cache-read:
-    name: Verify job-level cache override
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    cache-mode: read
+          echo '=== INVALID CACHE PROPERTY PLACEMENT ==='
 
-    steps:
-      - name: Verify effective read-only mode
-        shell: bash
-        run: |
-          set -euo pipefail
+          if lint invalid-step.yml > invalid-step.log 2>&1; then
+            echo 'STOP: Step-level cache property accepted.'
+            exit 1
+          fi
 
-          echo 'Cache authority will be verified from runner setup logs.'
+          cat invalid-step.log
+
+          grep -F 'cache-mode' invalid-step.log
+
+          echo 'PASS: Invalid cache property placement rejected.'
+
+          echo '=== SHELLCHECK NEGATIVE CONTROL ==='
+
+          if lint invalid-shell.yml > invalid-shell.log 2>&1; then
+            echo 'STOP: ShellCheck violation accepted.'
+            exit 1
+          fi
+
+          cat invalid-shell.log
+
+          grep -F 'SC2154' invalid-shell.log
+
+          echo 'PASS: ShellCheck diagnostics preserved.'
+
+          echo '=== REPEAT POSITIVE CONTROL ==='
+
+          lint valid.yml
+
+          echo 'PASS: Narrow Actionlint exception qualified.'
