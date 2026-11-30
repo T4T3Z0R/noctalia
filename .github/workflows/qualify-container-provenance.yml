@@ -1,4 +1,4 @@
-name: Qualify W01-D6 Actionlint exception
+name: Qualify opaque artifact transport
 
 on:
   push:
@@ -6,156 +6,236 @@ on:
       - qualification/w01-d6-container-provenance
 
 permissions: {}
-
 cache-mode: none
 
 jobs:
-  qualify:
-    name: Qualify narrow Actionlint exception
+  producer:
     runs-on: ubuntu-24.04
+    permissions: {}
     timeout-minutes: 10
 
-    container:
-      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
-
-    permissions: {}
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      unrelated-id: ${{ steps.unrelated.outputs.artifact-id }}
 
     steps:
-      - name: Install validation tools
-        run: |
-          pacman -Syu --noconfirm --needed \
-            actionlint shellcheck
-          actionlint -version
-          shellcheck --version
-
-      - name: Verify narrow exception and negative controls
+      - name: Construct deterministic transport fixture
         shell: bash
         run: |
           set -euo pipefail
 
-          scratch="$(mktemp -d)"
-          trap 'rm -rf -- "$scratch"' EXIT
-          cd "$scratch"
+          source="$RUNNER_TEMP/transport-source"
 
-          cat > valid.yml <<'FIXTURE'
-          name: Valid
-          on: push
-          permissions: {}
-          cache-mode: none
-          jobs:
-            test:
-              runs-on: ubuntu-24.04
-              cache-mode: none
-              steps:
-                - run: echo valid
-          FIXTURE
+          mkdir -m 700 "$source"
+          mkdir -m 700 "$source/candidate" "$source/evidence"
 
-          sed '/    runs-on:/a\    unexpected-invalid-property: true' \
-            valid.yml > invalid.yml
+          printf '%s\n' 'W01-D6-candidate-fixture' \
+            > "$source/candidate/payload.bin"
 
-          sed '/    - run:/a\        cache-mode: write' \
-            valid.yml > invalid-step.yml
+          printf '%s\n' '{"qualification":"W01-D6"}' \
+            > "$source/evidence/receipt.json"
 
-          cat > invalid.sh <<'FIXTURE'
-          #!/usr/bin/env bash
-          value='multiple words'
-          echo $value
-          FIXTURE
+          test -f "$source/candidate/payload.bin"
+          test ! -L "$source/candidate/payload.bin"
+          test -f "$source/evidence/receipt.json"
+          test ! -L "$source/evidence/receipt.json"
 
-          cat > valid.sh <<'FIXTURE'
-          #!/usr/bin/env bash
-          value='multiple words'
-          echo "$value"
-          FIXTURE
+          printf '%s\n' 'Unrelated artifact fixture' \
+            > "$RUNNER_TEMP/unrelated.txt"
 
-          cat > invalid-shell.yml <<'FIXTURE'
-          name: Invalid shell
-          on: push
-          permissions: {}
-          cache-mode: none
-          jobs:
-            test:
-              runs-on: ubuntu-24.04
-              cache-mode: none
-              steps:
-                - shell: bash
-                  run: |
-                    value='multiple words'
-                    echo $value
-          FIXTURE
+          echo 'PASS: Producer fixture constructed.'
 
-          echo '=== STANDALONE SHELLCHECK CONTROLS ==='
+      - name: Upload conventional ZIP artifact
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: transport-${{ github.run_id }}-${{ github.run_attempt }}-candidate
+          path: ${{ runner.temp }}/transport-source/
+          archive: true
+          if-no-files-found: error
+          retention-days: 1
 
-          command -v shellcheck
+      - name: Upload unrelated ZIP artifact
+        id: unrelated
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unrelated-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unrelated.txt
+          archive: true
+          if-no-files-found: error
+          retention-days: 1
 
-          status=0
-          shellcheck invalid.sh > standalone-invalid.log 2>&1 || status=$?
-          cat standalone-invalid.log
+      - name: Verify producer artifact outputs
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          UNRELATED_ID: ${{ steps.unrelated.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
 
-          test "$status" -eq 1
-          grep -F 'SC2086' standalone-invalid.log
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$UNRELATED_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
 
-          echo 'PASS: Standalone ShellCheck detects SC2086.'
+          test "$ARTIFACT_ID" != "$UNRELATED_ID"
 
-          shellcheck valid.sh
+          echo "Selected artifact ID: $ARTIFACT_ID"
+          echo "Unrelated artifact ID: $UNRELATED_ID"
+          echo "Producer artifact SHA256: $ARTIFACT_DIGEST"
 
-          echo 'PASS: Standalone ShellCheck accepts corrected script.'
+          echo 'PASS: Distinct artifact identities established.'
 
-          lint() {
-            actionlint -no-color \
-              -shellcheck "$(command -v shellcheck)" \
-              -ignore 'unexpected key "cache-mode" for "(workflow|job)" section\.' \
-              "$1"
+  consumer:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 10
+    needs: producer
+
+    steps:
+      - name: Prepare isolated receiver directory
+        id: receiver
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.producer.outputs.artifact-id }}
+          UNRELATED_ID: ${{ needs.producer.outputs.unrelated-id }}
+          EXPECTED_DIGEST: ${{ needs.producer.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$UNRELATED_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+
+          test "$ARTIFACT_ID" != "$UNRELATED_ID"
+
+          directory="$(mktemp -d "$RUNNER_TEMP/opaque-receiver.XXXXXXXX")"
+
+          test -d "$directory"
+          test ! -L "$directory"
+          test -z "$(ls -A -- "$directory")"
+
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+
+          echo 'PASS: Fresh receiver directory established.'
+
+      - name: Download exact artifact without extraction
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.producer.outputs.artifact-id }}
+          path: ${{ steps.receiver.outputs.directory }}
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Independently verify opaque ZIP transport
+        shell: bash
+        env:
+          RECEIVER_DIRECTORY: ${{ steps.receiver.outputs.directory }}
+          EXPECTED_DIGEST: ${{ needs.producer.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+
+          python3 -I -B - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import stat
+          import zipfile
+
+          directory = Path(os.environ["RECEIVER_DIRECTORY"])
+          expected_digest = os.environ["EXPECTED_DIGEST"]
+
+          assert not directory.is_symlink()
+
+          entries = list(directory.iterdir())
+
+          print("Receiver directory entries:", len(entries))
+
+          for entry in entries:
+              print("Received filename:", repr(entry.name))
+
+          assert len(entries) == 1
+
+          archive = entries[0]
+          info = archive.lstat()
+
+          assert stat.S_ISREG(info.st_mode)
+          assert info.st_nlink == 1
+          assert 0 < info.st_size <= 1024 * 1024
+
+          assert not (directory / "candidate").exists()
+          assert not (directory / "evidence").exists()
+          assert not (directory / "unrelated.txt").exists()
+
+          print("Archive size:", info.st_size)
+          print("PASS: No automatic extraction occurred.")
+
+          with archive.open("rb") as stream:
+              digest = hashlib.file_digest(
+                  stream, "sha256"
+              ).hexdigest()
+
+          print("Expected SHA256:", expected_digest)
+          print("Received SHA256:", digest)
+
+          assert digest == expected_digest
+
+          print("PASS: Independent transport digest matches.")
+
+          expected = {
+              "candidate/payload.bin":
+                  b"W01-D6-candidate-fixture\n",
+              "evidence/receipt.json":
+                  b'{"qualification":"W01-D6"}\n',
           }
 
-          echo '=== POSITIVE CONTROL ==='
+          with zipfile.ZipFile(archive) as container:
+              members = container.infolist()
 
-          lint valid.yml
+              assert len(members) <= 8
 
-          echo 'PASS: Approved cache syntax accepted.'
+              files = []
+              directories = []
 
-          echo '=== UNRELATED PROPERTY NEGATIVE CONTROL ==='
+              for member in members:
+                  print(
+                      "ZIP MEMBER:",
+                      repr(member.filename),
+                      "size=", member.file_size,
+                      "compressed=", member.compress_size,
+                      "mode=", oct(member.external_attr >> 16),
+                      "method=", member.compress_type,
+                      "flags=", hex(member.flag_bits),
+                      "creator=", member.create_system,
+                  )
 
-          if lint invalid.yml > invalid.log 2>&1; then
-            echo 'STOP: Unrelated invalid property accepted.'
-            exit 1
-          fi
+                  if member.is_dir():
+                      directories.append(member.filename)
+                      assert member.filename in {
+                          "candidate/",
+                          "evidence/",
+                      }
+                      assert member.file_size == 0
+                  else:
+                      files.append(member.filename)
+                      assert member.filename in expected
+                      assert member.file_size == len(
+                          expected[member.filename]
+                      )
 
-          cat invalid.log
+              assert len(files) == len(set(files))
+              assert len(directories) == len(set(directories))
+              assert set(files) == set(expected)
 
-          grep -F 'unexpected-invalid-property' invalid.log
+              for name, content in expected.items():
+                  assert container.read(name) == content
 
-          echo 'PASS: Unrelated syntax error rejected.'
+          assert list(directory.iterdir()) == [archive]
 
-          echo '=== INVALID CACHE PROPERTY PLACEMENT ==='
-
-          if lint invalid-step.yml > invalid-step.log 2>&1; then
-            echo 'STOP: Step-level cache property accepted.'
-            exit 1
-          fi
-
-          cat invalid-step.log
-
-          grep -F 'cache-mode' invalid-step.log
-
-          echo 'PASS: Invalid cache property placement rejected.'
-
-          echo '=== SHELLCHECK NEGATIVE CONTROL ==='
-
-          status=0
-          lint invalid-shell.yml > invalid-shell.log 2>&1 || status=$?
-
-          cat invalid-shell.log
-
-          test "$status" -eq 1
-
-          grep -F 'SC2086' invalid-shell.log
-          grep -F '[shellcheck]' invalid-shell.log
-
-          echo 'PASS: ShellCheck diagnostics preserved.'
-
-          echo '=== REPEAT POSITIVE CONTROL ==='
-
-          lint valid.yml
-
-          echo 'PASS: Narrow Actionlint exception qualified.'
+          print("PASS: Existing candidate and evidence layout preserved.")
+          print("PASS: Unrelated artifact excluded.")
+          print("PASS: ZIP contents verified without extraction.")
+          print("PASS: Opaque ZIP transport qualified.")
+          PY
