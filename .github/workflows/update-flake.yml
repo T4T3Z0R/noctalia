@@ -20,10 +20,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: true
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
 
       - name: Compare glibc versions
         id: glibc
@@ -49,7 +49,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '0 0 * * 0' }}
         run: nix flake update
 
-      - uses: stefanzweifel/git-auto-commit-action@v7
+      - uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7
         if: >-
           ${{
             steps.glibc.outputs.needs_update == 'true' ||

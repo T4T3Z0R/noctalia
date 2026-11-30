@@ -520,5 +520,257 @@ class WorkflowPermissionTests(unittest.TestCase):
             )
 
 
+
+# W01-D: Reviewed immutable direct workflow dependencies.
+# Changes to these identities require dependency review.
+
+D_APPROVED_ACTIONS = frozenset(
+    ['actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830', 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830', 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803', 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510', 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3', 'actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b', 'actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93', 'cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866', 'cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086', 'stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c']
+)
+
+D_APPROVED_IMAGES = {'docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d': '\\bpacman\\s+-Syu\\b', 'docker.io/library/fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e': '\\bdnf\\s+install\\b'}
+
+
+def dependency_violations(document):
+    import re
+
+    violations = []
+
+    for name, job in document["jobs"].items():
+        if "uses" in job:
+            violations.append(
+                (name, "unreviewed reusable workflow")
+            )
+
+        for index, step in enumerate(
+            job.get("steps", []), 1
+        ):
+            if "uses" not in step:
+                continue
+
+            action = step["uses"]
+
+            if (
+                not isinstance(action, str)
+                or action not in D_APPROVED_ACTIONS
+            ):
+                violations.append(
+                    (name, index, "unapproved action")
+                )
+
+        if "services" in job:
+            violations.append(
+                (name, "unreviewed service containers")
+            )
+
+        if "container" not in job:
+            continue
+
+        container = job["container"]
+
+        image = (
+            container.get("image")
+            if isinstance(container, dict)
+            else container
+        )
+
+        if (
+            not isinstance(image, str)
+            or image not in D_APPROVED_IMAGES
+        ):
+            violations.append(
+                (name, "unapproved container image")
+            )
+            continue
+
+        command = D_APPROVED_IMAGES[image]
+
+        if not any(
+            isinstance(step.get("run"), str)
+            and re.search(command, step["run"])
+            for step in job.get("steps", [])
+        ):
+            violations.append(
+                (name, "expected package installation missing")
+            )
+
+    return violations
+
+
+class WorkflowDependencyTests(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        return {
+            "jobs": {
+                "validate": {
+                    "container": {
+                        "image": 'docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d',
+                    },
+                    "steps": [
+                        {
+                            "run": (
+                                "pacman -Syu --noconfirm "
+                                "--needed git"
+                            ),
+                        },
+                        {
+                            "uses": 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+                        },
+                    ],
+                },
+            },
+        }
+
+    def test_all_workflow_dependencies_approved(self):
+        directory = (
+            Path(__file__).resolve().parents[1]
+            / "workflows"
+        )
+
+        paths = sorted(
+            path for path in directory.iterdir()
+            if path.suffix in {".yml", ".yaml"}
+        )
+
+        self.assertTrue(paths)
+
+        action_count = 0
+        container_count = 0
+
+        for path in paths:
+            with self.subTest(workflow=path.name):
+                document = load_workflow(path.read_text())
+
+                self.assertEqual(
+                    dependency_violations(document),
+                    [],
+                )
+
+                for job in document["jobs"].values():
+                    action_count += sum(
+                        "uses" in step
+                        for step in job.get("steps", [])
+                    )
+
+                    container_count += int(
+                        "container" in job
+                    )
+
+        self.assertGreater(action_count, 0)
+        self.assertGreater(container_count, 0)
+
+    def test_reviewed_dependencies_accepted(self):
+        self.assertEqual(
+            dependency_violations(self.fixture()),
+            [],
+        )
+
+    def test_unapproved_actions_rejected(self):
+        for action in (
+            "actions/checkout@v6",
+            "actions/checkout@main",
+            "actions/checkout@" + "a" * 40,
+            "other/checkout@"
+            "d23441a48e516b6c34aea4fa41551a30e30af803",
+            "actions/github-script@"
+            "d746ffe35508b1917358783b479e04febd2b8f71",
+            "./.github/actions/unknown",
+            "docker://archlinux:latest",
+            None,
+            [],
+        ):
+            with self.subTest(action=action):
+                document = self.fixture()
+
+                document["jobs"]["validate"]["steps"][1][
+                    "uses"
+                ] = action
+
+                self.assertTrue(
+                    dependency_violations(document)
+                )
+
+    def test_unapproved_images_rejected(self):
+        for image in (
+            "archlinux:latest",
+            "fedora:44",
+            "docker.io/library/archlinux@sha256:" + "a" * 64,
+            "example.invalid/library/archlinux@sha256:"
+            "375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d",
+            None,
+            [],
+        ):
+            with self.subTest(image=image):
+                document = self.fixture()
+
+                document["jobs"]["validate"]["container"] = {
+                    "image": image,
+                }
+
+                self.assertTrue(
+                    dependency_violations(document)
+                )
+
+    def test_unreviewed_reusable_workflow_rejected(self):
+        document = {
+            "jobs": {
+                "external": {
+                    "uses": (
+                        "other/repository/"
+                        ".github/workflows/build.yml@main"
+                    ),
+                },
+            },
+        }
+
+        self.assertTrue(
+            dependency_violations(document)
+        )
+
+    def test_unreviewed_services_rejected(self):
+        document = self.fixture()
+
+        document["jobs"]["validate"]["services"] = {
+            "database": {
+                "image": "postgres:latest",
+            },
+        }
+
+        self.assertTrue(
+            dependency_violations(document)
+        )
+
+    def test_arch_rolling_upgrade_required(self):
+        document = self.fixture()
+
+        document["jobs"]["validate"]["steps"][0][
+            "run"
+        ] = "pacman -Sy --noconfirm git"
+
+        self.assertTrue(
+            dependency_violations(document)
+        )
+
+
+
+    def test_fedora_dependency_installation_required(self):
+        document = self.fixture()
+        job = document["jobs"]["validate"]
+
+        job["container"]["image"] = 'docker.io/library/fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e'
+        job["steps"][0]["run"] = "dnf install -y git"
+
+        self.assertEqual(
+            dependency_violations(document),
+            [],
+        )
+
+        job["steps"][0]["run"] = "dnf --version"
+
+        self.assertTrue(
+            dependency_violations(document)
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -29,7 +29,7 @@ jobs:
       # pull_request_target has write access. Only execute this trusted script from
       # the default branch; never check out or run code from the pull request head.
       - name: Check out trusted enforcement code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
