@@ -564,23 +564,19 @@ class CredentialPolicyTests(unittest.TestCase):
         expected = {
             "CUSTOM_BRANCH_TOKEN": {
                 ("update-custom.yml", "promote"),
-                ("qualify-control-authority.yml", "promotion-authority"),
             },
             "NOCTALIA_CANDIDATE_APP_PRIVATE_KEY": {
                 ("update-custom.yml", "upstream-support"),
-                ("qualify-control-authority.yml", "candidate-authority"),
             },
             "PUSHOVER_APP_TOKEN": {
                 ("update-custom.yml", "notify-tablet-support"),
                 ("update-custom.yml", "approval-ready"),
                 ("update-custom.yml", "notify"),
-                ("qualify-control-authority.yml", "notification"),
             },
             "PUSHOVER_USER_KEY": {
                 ("update-custom.yml", "notify-tablet-support"),
                 ("update-custom.yml", "approval-ready"),
                 ("update-custom.yml", "notify"),
-                ("qualify-control-authority.yml", "notification"),
             },
         }
 
@@ -620,12 +616,6 @@ class CredentialPolicyTests(unittest.TestCase):
                     "noctalia-notifications",
                 ("update-custom.yml", "notify"):
                     "noctalia-notifications",
-                ("qualify-control-authority.yml", "notification"):
-                    "noctalia-notifications",
-                ("qualify-control-authority.yml", "candidate-authority"):
-                    "noctalia-candidate",
-                ("qualify-control-authority.yml", "promotion-authority"):
-                    "noctalia-source-promotion",
             },
         )
 
@@ -1286,12 +1276,6 @@ if POLICY_BRANCH == "control":
             FORK_MAIN
             + " && !(github.event_name == 'workflow_dispatch'"
             + " && inputs.test_pushover == true)",
-        ("qualify-control-authority.yml", "notification"):
-            FORK_MAIN,
-        ("qualify-control-authority.yml", "candidate-authority"):
-            FORK_MAIN,
-        ("qualify-control-authority.yml", "promotion-authority"):
-            FORK_MAIN,
         ("update-custom.yml", "notify-tablet-support"):
             FORK_MAIN
             + " && needs.check.outputs.changed == 'true'"
@@ -1320,15 +1304,6 @@ if POLICY_BRANCH == "control":
             " needs.rebase-candidate.result == 'failure' ||"
             " needs.validate.result == 'failure' ||"
             " needs.promote.result == 'failure' )",
-    })
-
-    EXPLICIT_PERMISSIONS.update({
-        ("qualify-control-authority.yml", name): {}
-        for name in (
-            "notification",
-            "candidate-authority",
-            "promotion-authority",
-        )
     })
 
     EXPLICIT_PERMISSIONS.update({
