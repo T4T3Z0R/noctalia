@@ -1,139 +1,156 @@
-name: Qualify opaque artifact transport
+name: Qualify direct artifact transport
 
 on:
-  push:
-    branches:
-      - qualification/w01-d6-container-provenance
+  workflow_dispatch:
 
 permissions: {}
 cache-mode: none
 
 jobs:
-  producer:
-    runs-on: ubuntu-24.04
-    permissions: {}
-    timeout-minutes: 10
-
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
-      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
-      unrelated-id: ${{ steps.unrelated.outputs.artifact-id }}
-
+      bundle_id: ${{ steps.bundle.outputs.artifact-id }}
+      bundle_digest: ${{ steps.bundle.outputs.artifact-digest }}
+      unrelated_id: ${{ steps.unrelated.outputs.artifact-id }}
+      report_id: ${{ steps.report.outputs.artifact-id }}
+      report_digest: ${{ steps.report.outputs.artifact-digest }}
     steps:
-      - name: Construct deterministic transport fixture
+      - name: Prepare deterministic fixtures
         shell: bash
-        run: |
-          set -euo pipefail
-
-          source="$RUNNER_TEMP/transport-source"
-
-          mkdir -m 700 "$source"
-          mkdir -m 700 "$source/candidate" "$source/evidence"
-
-          printf '%s\n' 'W01-D6-candidate-fixture' \
-            > "$source/candidate/payload.bin"
-
-          printf '%s\n' '{"qualification":"W01-D6"}' \
-            > "$source/evidence/receipt.json"
-
-          test -f "$source/candidate/payload.bin"
-          test ! -L "$source/candidate/payload.bin"
-          test -f "$source/evidence/receipt.json"
-          test ! -L "$source/evidence/receipt.json"
-
-          printf '%s\n' 'Unrelated artifact fixture' \
-            > "$RUNNER_TEMP/unrelated.txt"
-
-          echo 'PASS: Producer fixture constructed.'
-
-      - name: Upload conventional ZIP artifact
-        id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: transport-${{ github.run_id }}-${{ github.run_attempt }}-candidate
-          path: ${{ runner.temp }}/transport-source/
-          archive: true
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Upload unrelated ZIP artifact
-        id: unrelated
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: unrelated-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/unrelated.txt
-          archive: true
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Verify producer artifact outputs
-        shell: bash
-        env:
-          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
-          UNRELATED_ID: ${{ steps.unrelated.outputs.artifact-id }}
-        run: |
-          set -euo pipefail
-
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$UNRELATED_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
-
-          test "$ARTIFACT_ID" != "$UNRELATED_ID"
-
-          echo "Selected artifact ID: $ARTIFACT_ID"
-          echo "Unrelated artifact ID: $UNRELATED_ID"
-          echo "Producer artifact SHA256: $ARTIFACT_DIGEST"
-
-          echo 'PASS: Distinct artifact identities established.'
-
-  consumer:
-    runs-on: ubuntu-24.04
-    permissions: {}
-    timeout-minutes: 10
-    needs: producer
-
-    steps:
-      - name: Prepare isolated receiver directory
-        id: receiver
-        shell: bash
-        env:
-          ARTIFACT_ID: ${{ needs.producer.outputs.artifact-id }}
-          UNRELATED_ID: ${{ needs.producer.outputs.unrelated-id }}
-          EXPECTED_DIGEST: ${{ needs.producer.outputs.artifact-digest }}
         run: |
           set -euo pipefail
           umask 077
 
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$UNRELATED_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          python3 -I -B - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
 
-          test "$ARTIFACT_ID" != "$UNRELATED_ID"
+          root = Path(os.environ["RUNNER_TEMP"]) / "transport"
+          root.mkdir(mode=0o700)
 
-          directory="$(mktemp -d "$RUNNER_TEMP/opaque-receiver.XXXXXXXX")"
+          suffix = (
+              os.environ["GITHUB_RUN_ID"]
+              + "-"
+              + os.environ["GITHUB_RUN_ATTEMPT"]
+          )
 
-          test -d "$directory"
-          test ! -L "$directory"
-          test -z "$(ls -A -- "$directory")"
+          files = {
+              "candidate-" + suffix + ".bundle":
+                  bytes(range(256)) * 4096 + b"candidate\n",
+              "unrelated-" + suffix + ".bundle":
+                  b"unrelated artifact\n",
+              "report-" + suffix + ".json":
+                  b'{"qualification":"W01-D6"}\n',
+          }
 
-          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+          for name, content in files.items():
+              path = root / name
+              path.write_bytes(content)
+              print(name, len(content),
+                    hashlib.sha256(content).hexdigest())
+          PY
 
-          echo 'PASS: Fresh receiver directory established.'
+      - name: Upload candidate directly
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/transport/candidate-${{ github.run_id }}-${{ github.run_attempt }}.bundle
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Download exact artifact without extraction
+      - name: Upload unrelated candidate directly
+        id: unrelated
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/transport/unrelated-${{ github.run_id }}-${{ github.run_attempt }}.bundle
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload report directly
+        id: report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/transport/report-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  receive:
+    needs: produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prepare exclusive download directories
+        id: directories
+        shell: bash
+        env:
+          BUNDLE_ID: ${{ needs.produce.outputs.bundle_id }}
+          UNRELATED_ID: ${{ needs.produce.outputs.unrelated_id }}
+          REPORT_ID: ${{ needs.produce.outputs.report_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          python3 -I -B - <<'PY'
+          import os
+
+          ids = [
+              os.environ[name]
+              for name in (
+                  "BUNDLE_ID", "UNRELATED_ID", "REPORT_ID"
+              )
+          ]
+
+          assert all(
+              value.isascii()
+              and value.isdecimal()
+              and int(value) > 0
+              for value in ids
+          ), ids
+
+          assert len(set(ids)) == 3, ids
+
+          print("PASS: Three distinct artifact identities.")
+          PY
+
+          printf 'bundle=%s\n' \
+            "$(mktemp -d "$RUNNER_TEMP/bundle.XXXXXXXX")" \
+            >> "$GITHUB_OUTPUT"
+
+          printf 'report=%s\n' \
+            "$(mktemp -d "$RUNNER_TEMP/report.XXXXXXXX")" \
+            >> "$GITHUB_OUTPUT"
+
+      - name: Download exact candidate without extraction
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.producer.outputs.artifact-id }}
-          path: ${{ steps.receiver.outputs.directory }}
+          artifact-ids: ${{ needs.produce.outputs.bundle_id }}
+          path: ${{ steps.directories.outputs.bundle }}
+          merge-multiple: true
           skip-decompress: true
           digest-mismatch: error
 
-      - name: Independently verify opaque ZIP transport
+      - name: Download exact report without extraction
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.produce.outputs.report_id }}
+          path: ${{ steps.directories.outputs.report }}
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Independently verify direct transport
         shell: bash
         env:
-          RECEIVER_DIRECTORY: ${{ steps.receiver.outputs.directory }}
-          EXPECTED_DIGEST: ${{ needs.producer.outputs.artifact-digest }}
+          BUNDLE_DIRECTORY: ${{ steps.directories.outputs.bundle }}
+          REPORT_DIRECTORY: ${{ steps.directories.outputs.report }}
+          BUNDLE_DIGEST: ${{ needs.produce.outputs.bundle_digest }}
+          REPORT_DIGEST: ${{ needs.produce.outputs.report_digest }}
         run: |
           set -euo pipefail
 
@@ -141,101 +158,60 @@ jobs:
           import hashlib
           import os
           from pathlib import Path
+          import re
           import stat
-          import zipfile
 
-          directory = Path(os.environ["RECEIVER_DIRECTORY"])
-          expected_digest = os.environ["EXPECTED_DIGEST"]
+          suffix = (
+              os.environ["GITHUB_RUN_ID"]
+              + "-"
+              + os.environ["GITHUB_RUN_ATTEMPT"]
+          )
 
-          assert not directory.is_symlink()
+          def verify(directory, name, expected, digest):
+              root = Path(directory)
+              entries = sorted(root.iterdir())
 
-          entries = list(directory.iterdir())
+              assert [p.name for p in entries] == [name], (
+                  name, [p.name for p in entries]
+              )
 
-          print("Receiver directory entries:", len(entries))
+              path = entries[0]
+              info = path.lstat()
 
-          for entry in entries:
-              print("Received filename:", repr(entry.name))
+              assert stat.S_ISREG(info.st_mode)
+              assert info.st_nlink == 1
+              assert info.st_uid == os.geteuid()
+              assert info.st_size == len(expected)
 
-          assert len(entries) == 1
+              actual = path.read_bytes()
+              checksum = hashlib.sha256(actual).hexdigest()
 
-          archive = entries[0]
-          info = archive.lstat()
+              digest = digest.removeprefix("sha256:")
 
-          assert stat.S_ISREG(info.st_mode)
-          assert info.st_nlink == 1
-          assert 0 < info.st_size <= 1024 * 1024
+              assert re.fullmatch(r"[0-9a-f]{64}", digest)
+              assert actual == expected
+              assert checksum == digest
 
-          assert not (directory / "candidate").exists()
-          assert not (directory / "evidence").exists()
-          assert not (directory / "unrelated.txt").exists()
+              print("PASS:", name)
+              print("Size:", len(actual))
+              print("SHA256:", checksum)
 
-          print("Archive size:", info.st_size)
-          print("PASS: No automatic extraction occurred.")
+          verify(
+              os.environ["BUNDLE_DIRECTORY"],
+              "candidate-" + suffix + ".bundle",
+              bytes(range(256)) * 4096 + b"candidate\n",
+              os.environ["BUNDLE_DIGEST"],
+          )
 
-          with archive.open("rb") as stream:
-              digest = hashlib.file_digest(
-                  stream, "sha256"
-              ).hexdigest()
+          verify(
+              os.environ["REPORT_DIRECTORY"],
+              "report-" + suffix + ".json",
+              b'{"qualification":"W01-D6"}\n',
+              os.environ["REPORT_DIGEST"],
+          )
 
-          print("Expected SHA256:", expected_digest)
-          print("Received SHA256:", digest)
-
-          assert digest == expected_digest
-
-          print("PASS: Independent transport digest matches.")
-
-          expected = {
-              "candidate/payload.bin":
-                  b"W01-D6-candidate-fixture\n",
-              "evidence/receipt.json":
-                  b'{"qualification":"W01-D6"}\n',
-          }
-
-          with zipfile.ZipFile(archive) as container:
-              members = container.infolist()
-
-              assert len(members) <= 8
-
-              files = []
-              directories = []
-
-              for member in members:
-                  print(
-                      "ZIP MEMBER:",
-                      repr(member.filename),
-                      "size=", member.file_size,
-                      "compressed=", member.compress_size,
-                      "mode=", oct(member.external_attr >> 16),
-                      "method=", member.compress_type,
-                      "flags=", hex(member.flag_bits),
-                      "creator=", member.create_system,
-                  )
-
-                  if member.is_dir():
-                      directories.append(member.filename)
-                      assert member.filename in {
-                          "candidate/",
-                          "evidence/",
-                      }
-                      assert member.file_size == 0
-                  else:
-                      files.append(member.filename)
-                      assert member.filename in expected
-                      assert member.file_size == len(
-                          expected[member.filename]
-                      )
-
-              assert len(files) == len(set(files))
-              assert len(directories) == len(set(directories))
-              assert set(files) == set(expected)
-
-              for name, content in expected.items():
-                  assert container.read(name) == content
-
-          assert list(directory.iterdir()) == [archive]
-
-          print("PASS: Existing candidate and evidence layout preserved.")
+          print("PASS: Exact original filenames.")
+          print("PASS: Exact original unwrapped bytes.")
+          print("PASS: Independent digest agreement.")
           print("PASS: Unrelated artifact excluded.")
-          print("PASS: ZIP contents verified without extraction.")
-          print("PASS: Opaque ZIP transport qualified.")
           PY
