@@ -13,12 +13,14 @@ concurrency:
 permissions:
   contents: read
 
+cache-mode: none
+
 jobs:
   format:
     name: clang-format
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
       # Arch's rolling `clang` package is the pinned major; the guard fails loudly when Arch moves on.
       - name: Install tools
@@ -40,7 +42,7 @@ jobs:
     name: docs format
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
       - name: Install tools
         run: |
@@ -55,9 +57,10 @@ jobs:
 
   build:
     name: Build (debug)
+    cache-mode: write
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
       - &arch-deps
         name: Install dependencies
@@ -112,7 +115,7 @@ jobs:
     name: clang-tidy
     runs-on: ubuntu-latest
     container:
-      image: docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
       - *arch-deps
 
@@ -156,21 +159,5 @@ jobs:
         with:
           persist-credentials: false
 
-      - *ccache-env
-
-      - name: Restore ccache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .ccache
-          key: ccache-fedora-${{ github.sha }}
-          restore-keys: ccache-fedora-
-
       - name: Build
         run: just build
-
-      - name: Save ccache
-        if: github.event_name == 'push'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .ccache
-          key: ccache-fedora-${{ github.sha }}
