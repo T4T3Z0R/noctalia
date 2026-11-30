@@ -1,4 +1,4 @@
-name: Qualify W01-D6 container provenance
+name: Qualify W01-D6 cache authority
 
 on:
   push:
@@ -7,114 +7,139 @@ on:
 
 permissions: {}
 
+cache-mode: none
+
 jobs:
-  verify-arch-publisher:
-    name: Verify Arch publisher signatures
+  verify-cache-disabled:
+    name: Verify disabled cache authority
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+
+    container:
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
+
     permissions: {}
 
-    defaults:
-      run:
+    steps:
+      - name: Verify effective cache mode
         shell: bash
+        run: |
+          set -euo pipefail
+
+          printf 'Effective cache mode: %s\n' \
+            "${ACTIONS_CACHE_MODE:-unset}"
+
+          test "${ACTIONS_CACHE_MODE:-}" = none
+
+          echo 'PASS: Cache authority disabled.'
+
+      - name: Install validation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          pacman -Syu --noconfirm --needed \
+            actionlint shellcheck python python-yaml
+
+          actionlint --version
+          shellcheck --version
+
+      - name: Qualify actionlint compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          temporary="$(mktemp -d)"
+          trap 'rm -rf -- "$temporary"' EXIT
+
+          cd "$temporary"
+
+          cat > baseline.yml <<'FIXTURE'
+          name: Baseline
+          on: push
+          permissions: {}
+          jobs:
+            test:
+              runs-on: ubuntu-24.04
+              steps:
+                - run: echo baseline
+          FIXTURE
+
+          cat > restricted.yml <<'FIXTURE'
+          name: Restricted
+          on: push
+          permissions: {}
+          cache-mode: none
+          jobs:
+            test:
+              runs-on: ubuntu-24.04
+              cache-mode: none
+              steps:
+                - run: echo restricted
+          FIXTURE
+
+          cat > invalid.yml <<'FIXTURE'
+          name: Invalid
+          on: push
+          permissions: {}
+          cache-mode: none
+          jobs:
+            test:
+              runs-on: ubuntu-24.04
+              cache-mode: none
+              unexpected-invalid-property: true
+              steps:
+                - run: echo invalid
+          FIXTURE
+
+          echo '=== BASELINE WORKFLOW ==='
+
+          actionlint -color never baseline.yml
+
+          echo 'PASS: Baseline accepted.'
+
+          echo
+          echo '=== CACHE SYNTAX COMPATIBILITY ==='
+
+          rc=0
+          actionlint -color never restricted.yml \
+            > restricted.log 2>&1 || rc=$?
+
+          cat restricted.log
+          echo "Exit status: $rc"
+
+          echo
+          echo '=== UNRELATED INVALID SYNTAX CONTROL ==='
+
+          rc=0
+          actionlint -color never invalid.yml \
+            > invalid.log 2>&1 || rc=$?
+
+          cat invalid.log
+          echo "Exit status: $rc"
+
+          test "$rc" -ne 0
+
+          grep -F 'unexpected-invalid-property' invalid.log
+
+          echo 'PASS: Unrelated invalid syntax rejected.'
+
+  verify-cache-read:
+    name: Verify job-level cache override
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    cache-mode: read
 
     steps:
-      - name: Install authenticated Cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
-        with:
-          cosign-release: v3.1.6
-          install-dir: $HOME/.cosign
-          use-sudo: 'false'
-
-      - name: Verify exact verifier identity
+      - name: Verify effective read-only mode
+        shell: bash
         run: |
           set -euo pipefail
 
-          test "$(uname -m)" = x86_64
+          printf 'Effective cache mode: %s\n' \
+            "${ACTIONS_CACHE_MODE:-unset}"
 
-          verifier="$(command -v cosign)"
+          test "${ACTIONS_CACHE_MODE:-}" = read
 
-          test "$verifier" = "$HOME/.cosign/cosign"
-
-          printf '%s  %s\n' \
-            318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 \
-            "$verifier" |
-            sha256sum --strict -c -
-
-          cosign version
-
-          echo 'PASS: Exact Cosign executable verified.'
-
-      - name: Verify Arch project publisher signatures
-        run: |
-          set -euo pipefail
-
-          digest=sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
-
-          identity='^https://gitlab\.archlinux\.org/archlinux/archlinux-docker//\.gitlab-ci\.yml@refs/tags/v[0-9]+\.0\.[0-9]+$'
-
-          issuer=https://gitlab.archlinux.org
-
-          for repository in \
-            docker.io/archlinux/archlinux \
-            quay.io/archlinux/archlinux
-          do
-            echo
-            echo "=== VERIFY $repository@$digest ==="
-
-            cosign verify \
-              --certificate-identity-regexp "$identity" \
-              --certificate-oidc-issuer "$issuer" \
-              "$repository@$digest"
-
-            echo "PASS: Publisher signature: $repository"
-          done
-
-      - name: Reject incorrect publisher identity
-        run: |
-          set -euo pipefail
-
-          image=docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
-
-          if cosign verify \
-            --certificate-identity 'https://example.invalid/untrusted' \
-            --certificate-oidc-issuer 'https://gitlab.archlinux.org' \
-            "$image"
-          then
-            echo 'FAIL: Incorrect certificate identity accepted.'
-            exit 1
-          fi
-
-          echo 'PASS: Incorrect certificate identity rejected.'
-
-      - name: Reject incorrect OIDC issuer
-        run: |
-          set -euo pipefail
-
-          image=docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
-
-          identity='^https://gitlab\.archlinux\.org/archlinux/archlinux-docker//\.gitlab-ci\.yml@refs/tags/v[0-9]+\.0\.[0-9]+$'
-
-          if cosign verify \
-            --certificate-identity-regexp "$identity" \
-            --certificate-oidc-issuer 'https://example.invalid' \
-            "$image"
-          then
-            echo 'FAIL: Incorrect OIDC issuer accepted.'
-            exit 1
-          fi
-
-          echo 'PASS: Incorrect OIDC issuer rejected.'
-
-      - name: Reconfirm positive verification
-        run: |
-          set -euo pipefail
-
-          identity='^https://gitlab\.archlinux\.org/archlinux/archlinux-docker//\.gitlab-ci\.yml@refs/tags/v[0-9]+\.0\.[0-9]+$'
-
-          cosign verify \
-            --certificate-identity-regexp "$identity" \
-            --certificate-oidc-issuer 'https://gitlab.archlinux.org' \
-            'docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c'
-
-          echo 'PASS: Positive publisher verification reconfirmed.'
+          echo 'PASS: Job-level read-only override.'
