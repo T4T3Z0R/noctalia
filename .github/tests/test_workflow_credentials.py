@@ -127,58 +127,17 @@ class CredentialPolicyTests(unittest.TestCase):
 
 
     def test_custom_checkout_inventory(self):
-        exceptions = []
-        files = sorted(
-            list(WORKFLOWS.glob("*.yml"))
-            + list(WORKFLOWS.glob("*.yaml"))
-        )
-
-        self.assertTrue(files)
-
-        for path in files:
+        count = 0
+        for path in sorted(WORKFLOWS.iterdir()):
+            if path.suffix.lower() not in {".yml", ".yaml"}:
+                continue
             document = load_workflow(path.read_text())
-
             for job_name, job, step in checkout_steps(document):
-                identity = (path.name, job_name)
-
-                with self.subTest(
-                    workflow=path.name,
-                    job=job_name,
-                    step=step.get("name"),
-                ):
-                    if checkout_policy(step):
-                        exceptions.append(identity)
-
-                        self.assertIn(
-                            identity,
-                            {
-                                ("cachix.yml", "push"),
-                                ("update-flake.yml", "update"),
-                            },
-                        )
-
-                        condition = job.get("if", "").strip()
-
-                        if (
-                            condition.startswith("${{")
-                            and condition.endswith("}}")
-                        ):
-                            condition = condition[3:-2].strip()
-
-                        self.assertEqual(
-                            condition,
-                            "github.repository == 'noctalia-dev/noctalia'",
-                        )
-                    else:
-                        self.assertNotIn("token", step["with"])
-
-        self.assertEqual(
-            sorted(exceptions),
-            [
-                ("cachix.yml", "push"),
-                ("update-flake.yml", "update"),
-            ],
-        )
+                with self.subTest(workflow=path.name, job=job_name):
+                    self.assertIs(checkout_policy(step), False)
+                    self.assertNotIn("token", step["with"])
+                    count += 1
+        self.assertGreater(count, 0)
 
 
 POLICY_BRANCH = "custom"
@@ -193,127 +152,13 @@ FORK_MAIN = (
 
 READ_ONLY = {"contents": "read"}
 
-WRITERS = {
-    ("cachix.yml", "push"): {"contents": "write"},
-    ("close-v4-issues.yml", "close-v4-issue"): {
-        "contents": "read",
-        "issues": "write",
-    },
-    ("label-issue-metadata.yml", "label-issue-metadata"): {
-        "contents": "read",
-        "issues": "write",
-    },
-    ("release.yml", "release"): {"contents": "write"},
-    ("update-flake.yml", "update"): {"contents": "write"},
-}
+WRITERS = {}
 
-GUARDS = {
-    ("cachix.yml", "cache"): UPSTREAM,
-    ("cachix.yml", "push"): UPSTREAM,
-    ("close-v4-issues.yml", "close-v4-issue"):
-        UPSTREAM + " && (github.event.issue.state == 'open')",
-    ("label-issue-metadata.yml", "label-issue-metadata"):
-        UPSTREAM,
-    ("mirror-codeberg.yml", "mirror"): UPSTREAM,
-    ("release.yml", "release"): UPSTREAM,
-    ("update-flake.yml", "update"): UPSTREAM,
-}
+GUARDS = {}
 
 EXPLICIT_PERMISSIONS = {}
 
-if POLICY_BRANCH == "control":
-    WRITERS.update({
-        ("update-custom.yml", "validate"): {
-            "contents": "read",
-            "actions": "write",
-        },
-        ("update-custom.yml", "cleanup"): {
-            "contents": "write",
-        },
-    })
-
-    GUARDS.update({
-        ("update-aur-package.yml", "aur-sync"): UPSTREAM,
-        ("update-custom.yml", "test-custom-token"):
-            FORK_MAIN + " && (github.event_name == "
-            "'workflow_dispatch' && inputs.test_custom_token)",
-        ("update-custom.yml", "check"):
-            FORK_MAIN + " && (github.event_name != "
-            "'workflow_dispatch' || !inputs.test_custom_token)",
-        ("update-custom.yml", "upstream-support"):
-            FORK_MAIN
-            + " && needs.check.outputs.changed == 'true'"
-            + " && needs.check.outputs.upstream_support == 'true'"
-            + " && needs.check.outputs.support_already_reported != 'true'",
-        ("update-custom.yml", "rebase-candidate"):
-            FORK_MAIN
-            + " && needs.check.outputs.changed == 'true'"
-            + " && needs.check.outputs.upstream_support != 'true'",
-        ("update-custom.yml", "prepare"): FORK_MAIN,
-        ("update-custom.yml", "validate"): FORK_MAIN,
-        ("update-custom.yml", "promote"): FORK_MAIN,
-        ("update-custom.yml", "cleanup"):
-            FORK_MAIN + " && (always() && "
-            "needs.prepare.result == 'success')",
-        ("update-custom.yml", "notify"):
-            "always() && " + FORK_MAIN + " && ("
-            " (github.event_name != 'workflow_dispatch' || "
-            "!inputs.test_custom_token) && ("
-            " (github.event_name == 'workflow_dispatch' && "
-            "inputs.test_pushover == true) ||"
-            " needs.check.result == 'failure' ||"
-            " ( needs.check.result == 'success' &&"
-            " needs.check.outputs.changed == 'true' &&"
-            " needs.check.outputs.upstream_support == 'true' &&"
-            " needs.check.outputs.support_already_reported != 'true'"
-            " ) ||"
-            " needs.rebase-candidate.result == 'failure' ||"
-            " needs.prepare.result == 'failure' ||"
-            " needs.validate.result == 'failure' ||"
-            " needs.promote.result == 'failure' ) )",
-    })
-
-    EXPLICIT_PERMISSIONS.update({
-        ("update-custom.yml", name): READ_ONLY
-        for name in (
-            "test-custom-token",
-            "check",
-            "upstream-support",
-            "rebase-candidate",
-            "prepare",
-            "promote",
-        )
-    })
-
-    EXPLICIT_PERMISSIONS[
-        ("update-custom.yml", "notify")
-    ] = {}
-
-elif POLICY_BRANCH == "custom":
-    WRITERS.update({
-        ("enforce-pr-template.yml", "enforce"): {
-            "contents": "write",
-            "issues": "write",
-            "pull-requests": "write",
-        },
-        ("stale-needs-info.yml", "stale"): {
-            "issues": "write",
-        },
-        ("triage-waiting.yml", "waiting"): {
-            "issues": "write",
-        },
-    })
-
-    GUARDS.update({
-        ("enforce-pr-template.yml", "enforce"): UPSTREAM,
-        ("project-intake.yml", "intake"): UPSTREAM,
-        ("stale-needs-info.yml", "stale"): UPSTREAM,
-        ("triage-waiting.yml", "waiting"):
-            UPSTREAM + " && !github.event.issue.pull_request",
-    })
-
-else:
-    raise ValueError("Unknown permission policy branch")
+# No inherited write authority or upstream-only guards remain.
 
 
 def canonical_guard(condition):
@@ -437,58 +282,20 @@ class WorkflowPermissionTests(unittest.TestCase):
             },
         ))
 
-    def test_exact_writer_permissions_and_guard(self):
-        document = {
-            "permissions": {},
-            "jobs": {
-                "release": {
-                    "permissions": {"contents": "write"},
-                    "if": UPSTREAM,
-                },
-            },
-        }
-
-        self.assertEqual(
-            permission_violations("release.yml", document),
-            [],
-        )
-
-        for key, value in (
-            ("permissions", None),
-            ("permissions", {
-                "contents": "write", "actions": "write",
-            }),
-            ("if", None),
-            ("if", UPSTREAM + " || true"),
-            ("if", "true"),
-            ("if", FORK_MAIN),
-        ):
-            with self.subTest(key=key, value=value):
-                modified = copy.deepcopy(document)
-                modified["jobs"]["release"][key] = value
-
-                self.assertTrue(permission_violations(
-                    "release.yml", modified,
-                ))
-
-    def test_external_credential_guard(self):
+    def test_retired_writer_rejected_even_with_upstream_guard(self):
         document = {
             "permissions": READ_ONLY,
-            "jobs": {
-                "mirror": {"if": UPSTREAM},
-            },
+            "jobs": {"release": {
+                "permissions": {"contents": "write"},
+                "if": UPSTREAM,
+            }},
         }
+        self.assertTrue(permission_violations("release.yml", document))
 
-        self.assertEqual(
-            permission_violations("mirror-codeberg.yml", document),
-            [],
-        )
-
-        document["jobs"]["mirror"]["if"] = UPSTREAM + " || true"
-
-        self.assertTrue(
-            permission_violations("mirror-codeberg.yml", document)
-        )
+    def test_no_approved_writer_or_guard_exceptions(self):
+        self.assertEqual(WRITERS, {})
+        self.assertEqual(GUARDS, {})
+        self.assertEqual(EXPLICIT_PERMISSIONS, {})
 
     def test_guard_normalization(self):
         self.assertEqual(
@@ -524,9 +331,11 @@ class WorkflowPermissionTests(unittest.TestCase):
 # W01-D: Reviewed immutable direct workflow dependencies.
 # Changes to these identities require dependency review.
 
-D_APPROVED_ACTIONS = frozenset(
-    ['actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830', 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830', 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803', 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510', 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3', 'actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b', 'actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93', 'cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866', 'cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086', 'stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c']
-)
+D_APPROVED_ACTIONS = frozenset({
+    'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830',
+    'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830',
+    'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+})
 
 D_APPROVED_IMAGES = {'docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d': '\\bpacman\\s+-Syu\\b', 'docker.io/library/fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e': '\\bdnf\\s+install\\b'}
 
@@ -770,6 +579,44 @@ class WorkflowDependencyTests(unittest.TestCase):
         self.assertTrue(
             dependency_violations(document)
         )
+
+
+
+
+APPROVED_WORKFLOWS = frozenset({
+    'build-arch-package.yml',
+    'ci.yml',
+    'lint-custom-workflows.yml',
+})
+
+
+def workflow_inventory_violations(names):
+    actual = set(names)
+    return (actual - APPROVED_WORKFLOWS, APPROVED_WORKFLOWS - actual)
+
+
+class WorkflowInventoryTests(unittest.TestCase):
+    def test_exact_workflow_inventory(self):
+        paths = [path for path in WORKFLOWS.iterdir()
+                 if path.suffix.lower() in {".yml", ".yaml"}]
+        for path in paths:
+            self.assertTrue(path.is_file() and not path.is_symlink(), path)
+        self.assertEqual(workflow_inventory_violations(p.name for p in paths),
+                         (set(), set()))
+
+    def test_inventory_rejects_retired_and_unknown_workflows(self):
+        for name in ("mirror-codeberg.yml", "cachix.yml", "release.yml",
+                     "unreviewed.yaml", "new-publisher.yml"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    workflow_inventory_violations(APPROVED_WORKFLOWS | {name}),
+                    ({name}, set()),
+                )
+        for name in APPROVED_WORKFLOWS:
+            self.assertEqual(
+                workflow_inventory_violations(APPROVED_WORKFLOWS - {name}),
+                (set(), {name}),
+            )
 
 
 if __name__ == "__main__":
