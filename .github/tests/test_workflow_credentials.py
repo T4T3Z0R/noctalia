@@ -366,7 +366,7 @@ class CredentialPolicyTests(unittest.TestCase):
 
         self.assertEqual(
             upload["uses"],
-            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         )
 
         self.assertEqual(
@@ -376,7 +376,7 @@ class CredentialPolicyTests(unittest.TestCase):
 
         self.assertEqual(
             upload["with"]["path"],
-            "${{ runner.temp }}/candidate-transfer/candidate.bundle",
+            "${{ runner.temp }}/candidate-transfer/${{ steps.transport.outputs.filename }}",
         )
 
         self.assertEqual(
@@ -384,6 +384,16 @@ class CredentialPolicyTests(unittest.TestCase):
             "error",
         )
 
+        self.assertIs(upload["with"]["archive"], False)
+        self.assertNotIn("name", upload["with"])
+        self.assertEqual(
+            rebase["outputs"]["bundle_filename"],
+            "${{ steps.transport.outputs.filename }}",
+        )
+        transport = find_step(rebase, "Prepare direct bundle transport")
+        self.assertLess(rebase["steps"].index(transport),
+                        rebase["steps"].index(upload))
+        expected_filename = "${{ needs.rebase-candidate.outputs.bundle_filename }}"
         expected_id = (
             "${{ needs.rebase-candidate.outputs.artifact_id }}"
         )
@@ -403,7 +413,7 @@ class CredentialPolicyTests(unittest.TestCase):
 
             self.assertEqual(
                 download["uses"],
-                "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+                "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
             )
 
             self.assertEqual(
@@ -428,6 +438,8 @@ class CredentialPolicyTests(unittest.TestCase):
                     "path":
                         "${{ runner.temp }}/candidate-transfer",
                     "merge-multiple": True,
+                    "skip-decompress": True,
+                    "digest-mismatch": "error",
                 },
             )
 
@@ -437,6 +449,11 @@ class CredentialPolicyTests(unittest.TestCase):
             ]
 
             self.assertEqual(len(receivers), 1)
+            self.assertEqual(guard["env"]["BUNDLE_FILENAME"], expected_filename)
+            self.assertEqual(receivers[0]["env"]["BUNDLE_FILENAME"], expected_filename)
+            self.assertIn('mkdir -m 700 -- "$RUNNER_TEMP/candidate-transfer"', guard["run"])
+            self.assertIn('test "$entries" = "$BUNDLE_FILENAME"', receivers[0]["run"])
+            self.assertIn('"$artifact_dir/$BUNDLE_FILENAME"', receivers[0]["run"])
 
             self.assertLess(
                 job["steps"].index(download),
@@ -1116,7 +1133,7 @@ class CredentialPolicyTests(unittest.TestCase):
         self.assertEqual(
             upload["uses"],
             "actions/upload-artifact@"
-            "ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         )
 
         self.assertEqual(
@@ -1457,8 +1474,8 @@ class WorkflowPermissionTests(unittest.TestCase):
 D_APPROVED_ACTIONS = frozenset({
     'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
     'actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf',
-    'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
-    'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+    'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
+    'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
 })
 
 D_APPROVED_IMAGES = {'docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c': '\\bpacman\\s+-Syu\\b'}
