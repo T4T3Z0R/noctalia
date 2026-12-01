@@ -1,4 +1,4 @@
-name: Qualify direct artifact transport
+name: Qualify bounded multi-file direct transport
 
 on:
   workflow_dispatch:
@@ -11,207 +11,285 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      bundle_id: ${{ steps.bundle.outputs.artifact-id }}
-      bundle_digest: ${{ steps.bundle.outputs.artifact-digest }}
-      unrelated_id: ${{ steps.unrelated.outputs.artifact-id }}
-      report_id: ${{ steps.report.outputs.artifact-id }}
-      report_digest: ${{ steps.report.outputs.artifact-digest }}
+      artifact_ids: ${{ steps.identities.outputs.ids }}
+      manifest_digest: ${{ steps.manifest.outputs.artifact-digest }}
+      producer_attempt: ${{ steps.prepare.outputs.attempt }}
     steps:
-      - name: Prepare deterministic fixtures
+      - name: Generate deterministic package transport fixtures
+        id: prepare
         shell: bash
         run: |
           set -euo pipefail
           umask 077
 
-          python3 -I -B - <<'PY'
+          python3 -I -B - <<'FIXTURES'
           import hashlib
+          import json
           import os
           from pathlib import Path
 
-          root = Path(os.environ["RUNNER_TEMP"]) / "transport"
+          root = Path(os.environ["RUNNER_TEMP"]) / "direct"
           root.mkdir(mode=0o700)
 
-          suffix = (
-              os.environ["GITHUB_RUN_ID"]
-              + "-"
-              + os.environ["GITHUB_RUN_ATTEMPT"]
-          )
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+          prefix = f"transport-{run}-{attempt}"
 
-          files = {
-              "candidate-" + suffix + ".bundle":
-                  bytes(range(256)) * 4096 + b"candidate\n",
-              "unrelated-" + suffix + ".bundle":
-                  b"unrelated artifact\n",
-              "report-" + suffix + ".json":
-                  b'{"qualification":"W01-D6"}\n',
+          records = []
+
+          for slot in range(1, 7):
+              name = f"{prefix}-{slot}.pkg.tar.zst"
+              data = bytes([slot]) * (1024 * slot) + b"\n"
+
+              (root / name).write_bytes(data)
+
+              records.append({
+                  "name": name,
+                  "size": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+              })
+
+          manifest = {
+              "run": run,
+              "attempt": attempt,
+              "files": records,
           }
 
-          for name, content in files.items():
-              path = root / name
-              path.write_bytes(content)
-              print(name, len(content),
-                    hashlib.sha256(content).hexdigest())
-          PY
+          (root / f"{prefix}-manifest.json").write_text(
+              json.dumps(manifest, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
 
-      - name: Upload candidate directly
-        id: bundle
+          (root / f"{prefix}-unrelated.bin").write_bytes(
+              b"unrelated artifact\n"
+          )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"prefix={prefix}\n")
+              output.write(f"attempt={attempt}\n")
+
+          print("PASS: Six package-byte fixtures and manifest prepared.")
+          FIXTURES
+      - name: Upload direct package fixture 1
+        id: package-1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           archive: false
-          path: ${{ runner.temp }}/transport/candidate-${{ github.run_id }}-${{ github.run_attempt }}.bundle
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-1.pkg.tar.zst
           if-no-files-found: error
           retention-days: 7
-
-      - name: Upload unrelated candidate directly
+      - name: Upload direct package fixture 2
+        id: package-2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-2.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload direct package fixture 3
+        id: package-3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-3.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload direct package fixture 4
+        id: package-4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-4.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload direct package fixture 5
+        id: package-5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-5.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload direct package fixture 6
+        id: package-6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-6.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload manifest directly
+        id: manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload unrelated directly
         id: unrelated
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           archive: false
-          path: ${{ runner.temp }}/transport/unrelated-${{ github.run_id }}-${{ github.run_attempt }}.bundle
+          path: ${{ runner.temp }}/direct/${{ steps.prepare.outputs.prefix }}-unrelated.bin
           if-no-files-found: error
           retention-days: 7
+      - name: Bind exact artifact identities
+        id: identities
+        shell: bash
+        env:
+          ID_1: ${{ steps.package-1.outputs.artifact-id }}
+          ID_2: ${{ steps.package-2.outputs.artifact-id }}
+          ID_3: ${{ steps.package-3.outputs.artifact-id }}
+          ID_4: ${{ steps.package-4.outputs.artifact-id }}
+          ID_5: ${{ steps.package-5.outputs.artifact-id }}
+          ID_6: ${{ steps.package-6.outputs.artifact-id }}
+          MANIFEST_ID: ${{ steps.manifest.outputs.artifact-id }}
+          UNRELATED_ID: ${{ steps.unrelated.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
 
-      - name: Upload report directly
-        id: report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          archive: false
-          path: ${{ runner.temp }}/transport/report-${{ github.run_id }}-${{ github.run_attempt }}.json
-          if-no-files-found: error
-          retention-days: 7
+          python3 -I -B - <<'IDENTITIES'
+          import os
+          import re
+
+          ids = [
+              os.environ[f"ID_{slot}"]
+              for slot in range(1, 7)
+          ]
+          ids.append(os.environ["MANIFEST_ID"])
+
+          unrelated = os.environ["UNRELATED_ID"]
+
+          if not all(
+              re.fullmatch(r"[1-9][0-9]*", value)
+              for value in ids + [unrelated]
+          ):
+              raise SystemExit("Invalid artifact identity")
+
+          if len(set(ids + [unrelated])) != 8:
+              raise SystemExit("Duplicate artifact identity")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("ids=" + ",".join(ids) + "\n")
+
+          print("PASS: Seven selected IDs; unrelated artifact excluded.")
+          IDENTITIES
 
   receive:
     needs: produce
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    container:
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
-      - name: Prepare exclusive download directories
-        id: directories
+      - name: Install minimal verification prerequisites
         shell: bash
-        env:
-          BUNDLE_ID: ${{ needs.produce.outputs.bundle_id }}
-          UNRELATED_ID: ${{ needs.produce.outputs.unrelated_id }}
-          REPORT_ID: ${{ needs.produce.outputs.report_id }}
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed python
+
+      - name: Prepare exclusive destination
+        id: destination
+        shell: bash
         run: |
           set -euo pipefail
           umask 077
+          directory="$(mktemp -d "$RUNNER_TEMP/direct.XXXXXXXX")"
+          printf 'path=%s\n' "$directory" >> "$GITHUB_OUTPUT"
 
-          python3 -I -B - <<'PY'
-          import os
-
-          ids = [
-              os.environ[name]
-              for name in (
-                  "BUNDLE_ID", "UNRELATED_ID", "REPORT_ID"
-              )
-          ]
-
-          assert all(
-              value.isascii()
-              and value.isdecimal()
-              and int(value) > 0
-              for value in ids
-          ), ids
-
-          assert len(set(ids)) == 3, ids
-
-          print("PASS: Three distinct artifact identities.")
-          PY
-
-          printf 'bundle=%s\n' \
-            "$(mktemp -d "$RUNNER_TEMP/bundle.XXXXXXXX")" \
-            >> "$GITHUB_OUTPUT"
-
-          printf 'report=%s\n' \
-            "$(mktemp -d "$RUNNER_TEMP/report.XXXXXXXX")" \
-            >> "$GITHUB_OUTPUT"
-
-      - name: Download exact candidate without extraction
+      - name: Retrieve seven exact direct artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.produce.outputs.bundle_id }}
-          path: ${{ steps.directories.outputs.bundle }}
+          artifact-ids: ${{ needs.produce.outputs.artifact_ids }}
+          path: ${{ steps.destination.outputs.path }}
           merge-multiple: true
           skip-decompress: true
           digest-mismatch: error
 
-      - name: Download exact report without extraction
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.produce.outputs.report_id }}
-          path: ${{ steps.directories.outputs.report }}
-          merge-multiple: true
-          skip-decompress: true
-          digest-mismatch: error
-
-      - name: Independently verify direct transport
+      - name: Independently verify received file set
         shell: bash
         env:
-          BUNDLE_DIRECTORY: ${{ steps.directories.outputs.bundle }}
-          REPORT_DIRECTORY: ${{ steps.directories.outputs.report }}
-          BUNDLE_DIGEST: ${{ needs.produce.outputs.bundle_digest }}
-          REPORT_DIGEST: ${{ needs.produce.outputs.report_digest }}
+          DESTINATION: ${{ steps.destination.outputs.path }}
+          MANIFEST_DIGEST: ${{ needs.produce.outputs.manifest_digest }}
+          PRODUCER_ATTEMPT: ${{ needs.produce.outputs.producer_attempt }}
         run: |
           set -euo pipefail
 
-          python3 -I -B - <<'PY'
+          python3 -I -B - <<'VERIFY'
           import hashlib
+          import json
           import os
           from pathlib import Path
           import re
           import stat
 
-          suffix = (
-              os.environ["GITHUB_RUN_ID"]
-              + "-"
-              + os.environ["GITHUB_RUN_ATTEMPT"]
-          )
+          root = Path(os.environ["DESTINATION"])
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = os.environ["PRODUCER_ATTEMPT"]
 
-          def verify(directory, name, expected, digest):
-              root = Path(directory)
-              entries = sorted(root.iterdir())
+          if not re.fullmatch(r"[1-9][0-9]*", attempt):
+              raise SystemExit("Invalid producer attempt")
 
-              assert [p.name for p in entries] == [name], (
-                  name, [p.name for p in entries]
-              )
+          prefix = f"transport-{run}-{attempt}"
 
-              path = entries[0]
+          manifest_name = f"{prefix}-manifest.json"
+          package_names = [
+              f"{prefix}-{slot}.pkg.tar.zst"
+              for slot in range(1, 7)
+          ]
+
+          expected_names = set(package_names + [manifest_name])
+
+          assert {p.name for p in root.iterdir()} == expected_names
+
+          def read_regular(name, maximum):
+              path = root / name
               info = path.lstat()
 
               assert stat.S_ISREG(info.st_mode)
               assert info.st_nlink == 1
               assert info.st_uid == os.geteuid()
-              assert info.st_size == len(expected)
+              assert 0 < info.st_size <= maximum
 
-              actual = path.read_bytes()
-              checksum = hashlib.sha256(actual).hexdigest()
+              data = path.read_bytes()
 
-              digest = digest.removeprefix("sha256:")
+              assert len(data) == info.st_size
 
-              assert re.fullmatch(r"[0-9a-f]{64}", digest)
+              return data
+
+          manifest_bytes = read_regular(manifest_name, 16384)
+
+          digest = os.environ["MANIFEST_DIGEST"].removeprefix("sha256:")
+
+          assert re.fullmatch(r"[0-9a-f]{64}", digest)
+          assert hashlib.sha256(manifest_bytes).hexdigest() == digest
+
+          records = []
+
+          for slot, name in enumerate(package_names, 1):
+              expected = bytes([slot]) * (1024 * slot) + b"\n"
+              actual = read_regular(name, len(expected))
+
               assert actual == expected
-              assert checksum == digest
 
-              print("PASS:", name)
-              print("Size:", len(actual))
-              print("SHA256:", checksum)
+              records.append({
+                  "name": name,
+                  "size": len(expected),
+                  "sha256": hashlib.sha256(expected).hexdigest(),
+              })
 
-          verify(
-              os.environ["BUNDLE_DIRECTORY"],
-              "candidate-" + suffix + ".bundle",
-              bytes(range(256)) * 4096 + b"candidate\n",
-              os.environ["BUNDLE_DIGEST"],
-          )
+              print("PASS:", name, len(actual), records[-1]["sha256"])
 
-          verify(
-              os.environ["REPORT_DIRECTORY"],
-              "report-" + suffix + ".json",
-              b'{"qualification":"W01-D6"}\n',
-              os.environ["REPORT_DIGEST"],
-          )
+          assert json.loads(manifest_bytes) == {
+              "run": run,
+              "attempt": attempt,
+              "files": records,
+          }
 
-          print("PASS: Exact original filenames.")
-          print("PASS: Exact original unwrapped bytes.")
-          print("PASS: Independent digest agreement.")
+          print("PASS: Exact seven-file inventory.")
+          print("PASS: Six direct payloads independently verified.")
+          print("PASS: Manifest identity independently verified.")
           print("PASS: Unrelated artifact excluded.")
-          PY
+          print("PASS: No transport archive extraction required.")
+          VERIFY
