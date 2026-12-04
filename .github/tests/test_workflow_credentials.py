@@ -622,7 +622,7 @@ class CredentialPolicyTests(unittest.TestCase):
         self.assertEqual(
             token["uses"],
             "actions/create-github-app-token@"
-            "29824e69f54612133e76f7eaac726eef6c875baf",
+            "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
         )
 
         self.assertEqual(
@@ -1473,7 +1473,7 @@ class WorkflowPermissionTests(unittest.TestCase):
 
 D_APPROVED_ACTIONS = frozenset({
     'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
-    'actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf',
+    'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc',
     'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
     'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
 })
