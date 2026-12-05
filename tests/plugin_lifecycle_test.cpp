@@ -760,9 +760,31 @@ int main() {
          .location = (root / "path-plugins").string(),
          .enabled = true}
     );
+    // This fixture exercises local plugins, not remote source reconciliation.
+    for (const auto& source : defaultPluginSources()) {
+      config.removePluginSource(source.name);
+    }
+    config.setPluginsAutoUpdate(false);
+    const auto localOnly = [&]() {
+      const auto& plugins = config.config().plugins;
+      return !plugins.autoUpdate && plugins.sources.size() == 1
+          && plugins.sources.front().kind == PluginSourceKind::Path
+          && plugins.sources.front().name == "lifecycle-test"
+          && plugins.sources.front().location == (root / "path-plugins").string()
+          && plugins.sources.front().enabled;
+    };
+    if (!expect(localOnly(), "lifecycle fixture must have exactly one local source")) {
+      return 1;
+    }
     scripting::PluginManager manager(config);
     manager.refresh();
-    config.addReloadCallback([&]() { manager.refresh(); });
+    config.addReloadCallback([&]() {
+      if (!expect(localOnly(), "configuration reload restored a remote plugin source")) {
+        ok = false;
+        return;
+      }
+      manager.refresh();
+    });
     scripting::PluginServiceHost host(api, nullptr, nullptr, nullptr);
     host.start(config.config().plugins.pluginSettings);
     config.addReloadCallback([&]() {

@@ -52,7 +52,37 @@ with tempfile.TemporaryDirectory() as temporary:
 
     (upstream / "source.txt").write_text("upstream\n")
 
-    git(upstream, "add", "source.txt")
+    workflows = upstream / ".github/workflows"
+    workflows.mkdir(parents=True)
+
+    fixture = (
+        scripts.parent
+        / "tests/fixtures/approved-custom-workflows"
+    )
+
+    approved_workflows = {
+        "build-arch-package.yml":
+            "08e44c7fe0b339b332c7605c9c4076804dd22c01c42564cb47bf9d6f4fe0ba38",
+        "ci.yml":
+            "ccf4f1a6eb9f0777f0099a9b1c6a2f22902b587a49fbcf3ee6033ac567edac96",
+        "lint-custom-workflows.yml":
+            "2fbcebaa5c549aef1aa68ae46abe19dcb283ce5805160e5982693b1da9becd86",
+    }
+
+    for name, expected in approved_workflows.items():
+        path = fixture / name
+
+        assert path.is_file() and not path.is_symlink()
+
+        content = path.read_bytes()
+
+        assert hashlib.sha256(content).hexdigest() == expected
+
+        destination = workflows / name
+        destination.write_bytes(content)
+        destination.chmod(0o644)
+
+    git(upstream, "add", "source.txt", ".github/workflows")
     git(upstream, "commit", "-m", "Upstream release")
 
     base = git(upstream, "rev-parse", "HEAD")
@@ -246,6 +276,105 @@ os.execv("/usr/bin/git", ["git", *args])
     assert git(upstream, "rev-parse", "refs/tags/v1.0.0") == base
 
     print("PASS: Original source repository unchanged.")
+
+    def reject_workflow_candidate(name, mutate):
+        git(upstream, "reset", "--hard", candidate)
+        git(upstream, "clean", "-fd")
+
+        mutate()
+
+        git(upstream, "add", "-A")
+        git(upstream, "commit", "-m", name)
+
+        rejected_candidate = git(
+            upstream, "rev-parse", "HEAD"
+        )
+
+        rejected_bundle = root / f"{name}.bundle"
+
+        exported = execute(
+            [
+                "bash", transfer, "export",
+                rejected_bundle,
+                rejected_candidate,
+                base,
+                "-",
+            ],
+            upstream,
+        )
+
+        assert exported.returncode == 0, exported.stderr
+
+        rejected_digest = exported.stdout.strip()
+
+        assert rejected_digest == hashlib.sha256(
+            rejected_bundle.read_bytes()
+        ).hexdigest()
+
+        failed = root / f"policy-{name}"
+
+        result = receive(
+            failed,
+            artifact=rejected_bundle,
+            expected_candidate=rejected_candidate,
+            checksum=rejected_digest,
+        )
+
+        assert result.returncode != 0, name
+        assert not failed.exists(), name
+        assert not failed.is_symlink(), name
+        assert not result.stdout.strip(), name
+
+        assert (
+            "STOP: Trusted candidate workflow policy rejected."
+            in result.stderr
+        ), result.stderr
+
+        print(f"PASS: Receiver rejected and cleaned up {name}.")
+
+    reject_workflow_candidate(
+        "retired-workflow",
+        lambda: (workflows / "mirror-codeberg.yml").write_text(
+            "name: Synthetic retired workflow\\n"
+        ),
+    )
+
+    reject_workflow_candidate(
+        "unknown-workflow",
+        lambda: (workflows / "unexpected.yml").write_text(
+            "name: Synthetic unknown workflow\\n"
+        ),
+    )
+
+    reject_workflow_candidate(
+        "missing-workflow",
+        lambda: (workflows / "ci.yml").unlink(),
+    )
+
+    def modify_approved_workflow():
+        path = workflows / "ci.yml"
+        path.write_bytes(
+            path.read_bytes() + b"\\n# Synthetic modification\\n"
+        )
+
+    reject_workflow_candidate(
+        "modified-workflow",
+        modify_approved_workflow,
+    )
+
+    git(upstream, "reset", "--hard", candidate)
+    git(upstream, "clean", "-fd")
+
+    assert git(upstream, "rev-parse", "HEAD") == candidate
+    assert git(upstream, "status", "--porcelain") == ""
+
+    assert git(
+        repository,
+        "rev-parse",
+        "refs/heads/remediation-transfer",
+    ) == candidate
+
+    print("PASS: Original accepted receiver remains unchanged.")
 
 print("PASS: Trusted candidate receiver regression.")
 print("No real credentials or network operations used.")

@@ -136,6 +136,10 @@ test "$(safe_git rev-parse --is-bare-repository)" = true
 safe_git merge-base --is-ancestor \
     "$base" "$actual_candidate"
 
+python3 -I -B \
+    "$control/verify-candidate-workflows.py" \
+    "$actual_candidate"
+
 complete=true
 
 printf '%s\n' "$actual_candidate"

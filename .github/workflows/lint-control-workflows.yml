@@ -20,6 +20,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: none
+
 jobs:
   lint:
     name: Validate control workflow syntax
@@ -27,7 +29,7 @@ jobs:
     timeout-minutes: 10
 
     container:
-      image: archlinux:latest
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
 
     steps:
       - name: Install workflow validation tools
@@ -51,7 +53,7 @@ jobs:
           actionlint -version
           shellcheck --version
 
-          actionlint -color \
+          actionlint -color -ignore 'unexpected key "cache-mode" for "(workflow|job)" section\.' \
             .github/workflows/update-custom.yml \
             .github/workflows/lint-control-workflows.yml \
             .github/workflows/ci.yml
@@ -134,6 +136,8 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       payload_sha256: ${{ steps.payload.outputs.sha256 }}
+      payload_filename: ${{ steps.payload.outputs.filename }}
+      producer_attempt: ${{ steps.payload.outputs.attempt }}
       review_artifact_id: ${{ steps.upload-review.outputs.artifact-id }}
       review_manifest_sha256: ${{ steps.review.outputs.sha256 }}
 
@@ -146,26 +150,27 @@ jobs:
           umask 077
 
           mkdir "$RUNNER_TEMP/transport-fixture"
+          filename="transport-fixture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.bundle"
 
           printf '%s\n' \
             "transport-fixture:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" \
-            > "$RUNNER_TEMP/transport-fixture/candidate.bundle"
+            > "$RUNNER_TEMP/transport-fixture/$filename"
 
           digest="$(
-            sha256sum < "$RUNNER_TEMP/transport-fixture/candidate.bundle"
+            sha256sum < "$RUNNER_TEMP/transport-fixture/$filename"
           )"
 
-          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+          printf 'sha256=%s\nfilename=%s\nattempt=%s\n' \
+            "${digest%% *}" "$filename" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Upload exact qualification artifact
         id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: transport-fixture-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/transport-fixture/candidate.bundle
+          archive: false
+          path: ${{ runner.temp }}/transport-fixture/${{ steps.payload.outputs.filename }}
           if-no-files-found: error
           retention-days: 1
-          compression-level: 0
 
       - name: Create distinct unrelated payload
         shell: bash
@@ -173,13 +178,13 @@ jobs:
           set -euo pipefail
 
           printf '%s\n' 'deliberately-unrelated-payload' \
-            > "$RUNNER_TEMP/transport-fixture/candidate.bundle"
+            > "$RUNNER_TEMP/transport-fixture/unrelated-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.bundle"
 
       - name: Upload deliberately unrelated artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: unrelated-fixture-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/transport-fixture/candidate.bundle
+          archive: false
+          path: ${{ runner.temp }}/transport-fixture/unrelated-${{ github.run_id }}-${{ github.run_attempt }}.bundle
           if-no-files-found: error
           retention-days: 1
 
@@ -227,7 +232,7 @@ jobs:
 
       - name: Upload exact review qualification artifact
         id: upload-review
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: review-fixture-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review-fixture/
@@ -250,18 +255,23 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          mkdir -m 700 -- "$RUNNER_TEMP/received-fixture"
 
       - name: Download only the selected artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.artifact-transport-producer.outputs.artifact_id }}
           path: ${{ runner.temp }}/received-fixture
           merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
 
       - name: Verify exact retrieved payload
         shell: bash
         env:
           EXPECTED_SHA256: ${{ needs.artifact-transport-producer.outputs.payload_sha256 }}
+          PAYLOAD_FILENAME: ${{ needs.artifact-transport-producer.outputs.payload_filename }}
+          PRODUCER_ATTEMPT: ${{ needs.artifact-transport-producer.outputs.producer_attempt }}
         run: |
           set -euo pipefail
 
@@ -271,9 +281,11 @@ jobs:
 
           entries="$(find "$directory" -mindepth 1 -printf '%P\n')"
 
-          test "$entries" = candidate.bundle
+          [[ "$PRODUCER_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          test "$PAYLOAD_FILENAME" = "transport-fixture-$GITHUB_RUN_ID-$PRODUCER_ATTEMPT.bundle"
+          test "$entries" = "$PAYLOAD_FILENAME"
 
-          payload="$directory/candidate.bundle"
+          payload="$directory/$PAYLOAD_FILENAME"
 
           test -f "$payload"
           test ! -L "$payload"
@@ -282,7 +294,7 @@ jobs:
             "$EXPECTED_SHA256" "$payload" |
             sha256sum --strict -c -
 
-          expected="transport-fixture:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"
+          expected="transport-fixture:$GITHUB_SHA:$GITHUB_RUN_ID:$PRODUCER_ATTEMPT"
 
           test "$(cat "$payload")" = "$expected"
 
@@ -305,16 +317,18 @@ jobs:
           test "$BUNDLE_ID" != "$REVIEW_ID"
 
       - name: Download only the selected review artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.artifact-transport-producer.outputs.review_artifact_id }}
           path: ${{ runner.temp }}/received-review
           merge-multiple: true
+          digest-mismatch: error
 
       - name: Verify exact retrieved review evidence
         shell: bash
         env:
           EXPECTED_SHA256: ${{ needs.artifact-transport-producer.outputs.review_manifest_sha256 }}
+          PRODUCER_ATTEMPT: ${{ needs.artifact-transport-producer.outputs.producer_attempt }}
         run: |
           set -euo pipefail
 
@@ -356,11 +370,12 @@ jobs:
 
           sha256sum --strict -c SHA256SUMS
 
+          [[ "$PRODUCER_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           expected_identity="$(
             printf 'control=%s\nrun=%s\nattempt=%s\n' \
               "$GITHUB_SHA" \
               "$GITHUB_RUN_ID" \
-              "$GITHUB_RUN_ATTEMPT"
+              "$PRODUCER_ATTEMPT"
           )"
 
           test "$(cat identity.txt)" = "$expected_identity"
