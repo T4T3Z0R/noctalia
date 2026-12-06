@@ -18,11 +18,11 @@ CHECKER = (
 
 APPROVED = {
     "build-arch-package.yml":
-        "396d859f19ef7692801851a08af60796b76f500f89157c3845d1476f5abeb410",
+        "33b2e3a5663131cb2e5f3b3e5347d220080bd48aad0434276d89b599002a537d",
     "ci.yml":
-        "b3b75d27492cfcb9262c75c80001f5c6911f7529936d1bb107f98f6638e02015",
+        "378bef4d705e99790a7e79627f13892ab4f1db0ad6579ea8023827323dbf1bb1",
     "lint-custom-workflows.yml":
-        "a210f9f4f5f87c70d6acdacbbfcedaa386d4673c6ef364c381ddca64d7721c43",
+        "d6604f1fcdf889e4b4d2727112fb3bf75885a1e811708e06461466b78b53a2f2",
 }
 
 

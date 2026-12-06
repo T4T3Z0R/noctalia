@@ -32,7 +32,11 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          pacman -Syu --noconfirm --needed git clang
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
+          pacman -Syu --noconfirm --needed git clang || exit 1
+          pacman-key --populate archlinux || exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,6 +55,9 @@ jobs:
     steps:
       - name: Install dependencies
         run: |
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
           pacman -Syu --noconfirm --needed \
             base-devel git meson ninja pkgconf \
             wayland wayland-protocols \
@@ -63,7 +70,8 @@ jobs:
             libqalculate libxml2 \
             md4c tomlplusplus libical \
             nlohmann-json stb \
-            jemalloc just clang
+            jemalloc just clang || exit 1
+          pacman-key --populate archlinux || exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

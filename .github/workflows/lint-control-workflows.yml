@@ -35,8 +35,12 @@ jobs:
       - name: Install workflow validation tools
         id: install
         run: |
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
           pacman -Syu --noconfirm --needed \
-            git actionlint shellcheck python python-yaml jq
+            git actionlint shellcheck python python-yaml jq || exit 1
+          pacman-key --populate archlinux || exit 1
 
       - name: Checkout workflow definitions
         id: checkout
