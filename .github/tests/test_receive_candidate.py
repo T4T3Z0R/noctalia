@@ -62,11 +62,11 @@ with tempfile.TemporaryDirectory() as temporary:
 
     approved_workflows = {
         "build-arch-package.yml":
-            "08e44c7fe0b339b332c7605c9c4076804dd22c01c42564cb47bf9d6f4fe0ba38",
+            "396d859f19ef7692801851a08af60796b76f500f89157c3845d1476f5abeb410",
         "ci.yml":
-            "ccf4f1a6eb9f0777f0099a9b1c6a2f22902b587a49fbcf3ee6033ac567edac96",
+            "b3b75d27492cfcb9262c75c80001f5c6911f7529936d1bb107f98f6638e02015",
         "lint-custom-workflows.yml":
-            "2fbcebaa5c549aef1aa68ae46abe19dcb283ce5805160e5982693b1da9becd86",
+            "a210f9f4f5f87c70d6acdacbbfcedaa386d4673c6ef364c381ddca64d7721c43",
     }
 
     for name, expected in approved_workflows.items():
