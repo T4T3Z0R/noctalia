@@ -24,6 +24,8 @@ env:
   CUSTOM_BRANCH: custom
   TABLET_MARKER_BRANCH: automation/upstream-tablet-detected
 
+cache-mode: none
+
 jobs:
   check:
     permissions:
@@ -45,7 +47,7 @@ jobs:
 
     steps:
       - name: Checkout control branch
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -332,7 +334,7 @@ jobs:
 
     steps:
       - name: Checkout trusted control revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -404,7 +406,7 @@ jobs:
 
       - name: Create restricted marker installation token
         id: marker-token
-        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.NOCTALIA_CANDIDATE_APP_ID }}
           private-key: ${{ secrets.NOCTALIA_CANDIDATE_APP_PRIVATE_KEY }}
@@ -483,12 +485,13 @@ jobs:
       candidate_sha: ${{ steps.rebase.outputs.candidate_sha }}
       bundle_sha256: ${{ steps.rebase.outputs.bundle_sha256 }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      bundle_filename: ${{ steps.transport.outputs.filename }}
       review_artifact_id: ${{ steps.upload-review.outputs.artifact-id }}
       review_manifest_sha256: ${{ steps.rebase.outputs.review_manifest_sha256 }}
 
     steps:
       - name: Checkout trusted control revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -654,19 +657,33 @@ jobs:
             printf 'bundle_sha256=%s\n' "$bundle_sha256"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Prepare direct bundle transport
+        id: transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          filename="noctalia-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.bundle"
+          directory="$RUNNER_TEMP/candidate-transfer"
+          test -f "$directory/candidate.bundle"
+          test ! -L "$directory/candidate.bundle"
+          test ! -e "$directory/$filename"
+          test ! -L "$directory/$filename"
+          mv -T -- "$directory/candidate.bundle" "$directory/$filename"
+          printf 'filename=%s\n' "$filename" >> "$GITHUB_OUTPUT"
+
       - name: Upload exact candidate bundle
         id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: noctalia-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/candidate-transfer/candidate.bundle
+          archive: false
+          path: ${{ runner.temp }}/candidate-transfer/${{ steps.transport.outputs.filename }}
           if-no-files-found: error
           retention-days: 7
-          compression-level: 0
 
       - name: Upload candidate review evidence
         id: upload-review
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: noctalia-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate-review/
@@ -689,7 +706,7 @@ jobs:
 
     steps:
       - name: Checkout trusted control revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -697,21 +714,27 @@ jobs:
       - name: Require exact artifact identity
         env:
           ARTIFACT_ID: ${{ needs.rebase-candidate.outputs.artifact_id }}
+          BUNDLE_FILENAME: ${{ needs.rebase-candidate.outputs.bundle_filename }}
         run: |
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$BUNDLE_FILENAME" =~ ^noctalia-candidate-${GITHUB_RUN_ID}-[1-9][0-9]*\.bundle$ ]]
+          mkdir -m 700 -- "$RUNNER_TEMP/candidate-transfer"
 
       - name: Download exact candidate bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.rebase-candidate.outputs.artifact_id }}
           path: ${{ runner.temp }}/candidate-transfer
           merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
 
       - name: Reconstruct exact candidate
         env:
           CANDIDATE_SHA: ${{ needs.rebase-candidate.outputs.candidate_sha }}
           BUNDLE_SHA256: ${{ needs.rebase-candidate.outputs.bundle_sha256 }}
+          BUNDLE_FILENAME: ${{ needs.rebase-candidate.outputs.bundle_filename }}
           LATEST_SHA: ${{ needs.check.outputs.latest_sha }}
           LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
         run: |
@@ -722,14 +745,15 @@ jobs:
           artifact_dir="$RUNNER_TEMP/candidate-transfer"
           entries="$(find "$artifact_dir" -mindepth 1 -printf '%P\n')"
 
-          test "$entries" = candidate.bundle
+          [[ "$BUNDLE_FILENAME" =~ ^noctalia-candidate-${GITHUB_RUN_ID}-[1-9][0-9]*\.bundle$ ]]
+          test "$entries" = "$BUNDLE_FILENAME"
 
           destination="$RUNNER_TEMP/validation-receiver"
 
           actual="$(
             bash .github/scripts/receive-candidate.sh \
               "$destination" \
-              "$artifact_dir/candidate.bundle" \
+              "$artifact_dir/$BUNDLE_FILENAME" \
               "$CANDIDATE_SHA" \
               "$LATEST_SHA" \
               "$LATEST_TAG" \
@@ -862,7 +886,7 @@ jobs:
 
     steps:
       - name: Checkout trusted control revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -870,21 +894,27 @@ jobs:
       - name: Require exact artifact identity
         env:
           ARTIFACT_ID: ${{ needs.rebase-candidate.outputs.artifact_id }}
+          BUNDLE_FILENAME: ${{ needs.rebase-candidate.outputs.bundle_filename }}
         run: |
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$BUNDLE_FILENAME" =~ ^noctalia-candidate-${GITHUB_RUN_ID}-[1-9][0-9]*\.bundle$ ]]
+          mkdir -m 700 -- "$RUNNER_TEMP/candidate-transfer"
 
       - name: Download original candidate bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.rebase-candidate.outputs.artifact_id }}
           path: ${{ runner.temp }}/candidate-transfer
           merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
 
       - name: Independently reconstruct validated candidate
         env:
           CANDIDATE_SHA: ${{ needs.rebase-candidate.outputs.candidate_sha }}
           BUNDLE_SHA256: ${{ needs.rebase-candidate.outputs.bundle_sha256 }}
+          BUNDLE_FILENAME: ${{ needs.rebase-candidate.outputs.bundle_filename }}
           LATEST_SHA: ${{ needs.check.outputs.latest_sha }}
           LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
         run: |
@@ -895,14 +925,15 @@ jobs:
           artifact_dir="$RUNNER_TEMP/candidate-transfer"
           entries="$(find "$artifact_dir" -mindepth 1 -printf '%P\n')"
 
-          test "$entries" = candidate.bundle
+          [[ "$BUNDLE_FILENAME" =~ ^noctalia-candidate-${GITHUB_RUN_ID}-[1-9][0-9]*\.bundle$ ]]
+          test "$entries" = "$BUNDLE_FILENAME"
 
           destination="$RUNNER_TEMP/promotion-receiver"
 
           actual="$(
             bash .github/scripts/receive-candidate.sh \
               "$destination" \
-              "$artifact_dir/candidate.bundle" \
+              "$artifact_dir/$BUNDLE_FILENAME" \
               "$CANDIDATE_SHA" \
               "$LATEST_SHA" \
               "$LATEST_TAG" \

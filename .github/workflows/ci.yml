@@ -21,18 +21,24 @@ concurrency:
 permissions:
   contents: read
 
+cache-mode: none
+
 jobs:
   format:
     name: clang-format
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
       - name: Install tools
         run: |
-          pacman -Syu --noconfirm --needed git clang
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
+          pacman -Syu --noconfirm --needed git clang || exit 1
+          pacman-key --populate archlinux || exit 1
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -45,10 +51,13 @@ jobs:
     name: Build (debug)
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
     steps:
       - name: Install dependencies
         run: |
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
           pacman -Syu --noconfirm --needed \
             base-devel git meson ninja pkgconf \
             wayland wayland-protocols \
@@ -61,9 +70,10 @@ jobs:
             libqalculate libxml2 \
             md4c tomlplusplus libical \
             nlohmann-json stb \
-            jemalloc just clang
+            jemalloc just clang || exit 1
+          pacman-key --populate archlinux || exit 1
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

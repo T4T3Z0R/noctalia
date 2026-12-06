@@ -1,6 +1,9 @@
-FROM docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+FROM docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
 
-RUN pacman -Syu --noconfirm --needed \
+RUN chmod 700 /etc/pacman.d/gnupg \
+    && pacman-key --init \
+    && pacman-key --populate archlinux \
+    && pacman -Syu --noconfirm --needed \
         base-devel git meson ninja pkgconf \
         wayland wayland-protocols \
         libglvnd freetype2 fontconfig noto-fonts \
@@ -13,6 +16,7 @@ RUN pacman -Syu --noconfirm --needed \
         md4c tomlplusplus libical \
         nlohmann-json stb \
         jemalloc just clang clang22 \
+    && pacman-key --populate archlinux \
     && pacman -Scc --noconfirm \
     && groupadd --gid 20000 builduser \
     && useradd --uid 20000 --gid 20000 \

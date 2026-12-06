@@ -1,0 +1,63 @@
+name: Lint custom workflows
+
+on:
+  push:
+    branches:
+      - custom
+      - feature/remediation-w01-custom
+    paths:
+      - '.github/workflows/**'
+      - '.github/tests/**'
+  pull_request:
+    branches:
+      - custom
+    paths:
+      - '.github/workflows/**'
+      - '.github/tests/**'
+
+permissions:
+  contents: read
+
+cache-mode: none
+
+jobs:
+  lint:
+    name: Validate custom checkout credential policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    container:
+      image: docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c
+
+    steps:
+      - name: Install workflow validation tools
+        id: install
+        run: |
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
+          pacman -Syu --noconfirm --needed \
+            git actionlint shellcheck python python-yaml || exit 1
+          pacman-key --populate archlinux || exit 1
+
+      - name: Checkout workflow definitions
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate qualification workflow
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          actionlint -version
+          shellcheck --version
+          actionlint -color -ignore 'unexpected key "cache-mode" for "(workflow|job)" section\.' .github/workflows/lint-custom-workflows.yml
+
+      - name: Run checkout credential regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B .github/tests/test_workflow_credentials.py
