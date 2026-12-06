@@ -171,7 +171,7 @@ class CredentialPolicyTests(unittest.TestCase):
 
                 self.assertEqual(
                     step["uses"],
-                    "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+                    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
                 )
 
                 self.assertIs(checkout_policy(step), False)
@@ -1472,7 +1472,7 @@ class WorkflowPermissionTests(unittest.TestCase):
 # Changes to these identities require dependency review.
 
 D_APPROVED_ACTIONS = frozenset({
-    'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc',
     'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
     'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
@@ -1564,7 +1564,7 @@ class WorkflowDependencyTests(unittest.TestCase):
                             ),
                         },
                         {
-                            "uses": 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+                            "uses": 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
                         },
                     ],
                 },
@@ -1618,10 +1618,13 @@ class WorkflowDependencyTests(unittest.TestCase):
     def test_unapproved_actions_rejected(self):
         for action in (
             "actions/checkout@v6",
+            "actions/checkout@v7",
+            "actions/checkout@v7.0.1",
+            "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
             "actions/checkout@main",
             "actions/checkout@" + "a" * 40,
             "other/checkout@"
-            "d23441a48e516b6c34aea4fa41551a30e30af803",
+            "3d3c42e5aac5ba805825da76410c181273ba90b1",
             "actions/github-script@"
             "d746ffe35508b1917358783b479e04febd2b8f71",
             "./.github/actions/unknown",
