@@ -334,7 +334,7 @@ class WorkflowPermissionTests(unittest.TestCase):
 D_APPROVED_ACTIONS = frozenset({
     'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830',
     'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830',
-    'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
 })
 
 D_APPROVED_IMAGES = {'docker.io/archlinux/archlinux@sha256:b7a32ec7d45aec1ff470ab93f5f8d886de774e718a452957fbb99a457cc9178c': '\\bpacman\\s+-Syu\\b', 'docker.io/library/fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e': '\\bdnf\\s+install\\b'}
@@ -423,7 +423,7 @@ class WorkflowDependencyTests(unittest.TestCase):
                             ),
                         },
                         {
-                            "uses": 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+                            "uses": 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
                         },
                     ],
                 },
@@ -477,10 +477,13 @@ class WorkflowDependencyTests(unittest.TestCase):
     def test_unapproved_actions_rejected(self):
         for action in (
             "actions/checkout@v6",
+            "actions/checkout@v7",
+            "actions/checkout@v7.0.1",
+            "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
             "actions/checkout@main",
             "actions/checkout@" + "a" * 40,
             "other/checkout@"
-            "d23441a48e516b6c34aea4fa41551a30e30af803",
+            "3d3c42e5aac5ba805825da76410c181273ba90b1",
             "actions/github-script@"
             "d746ffe35508b1917358783b479e04febd2b8f71",
             "./.github/actions/unknown",
