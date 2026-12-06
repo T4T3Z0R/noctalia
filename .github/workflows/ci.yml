@@ -25,7 +25,11 @@ jobs:
       # Arch's rolling `clang` package is the pinned major; the guard fails loudly when Arch moves on.
       - name: Install tools
         run: |
-          pacman -Syu --noconfirm --needed git just clang python
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
+          pacman -Syu --noconfirm --needed git just clang python || exit 1
+          pacman-key --populate archlinux || exit 1
           clang-format --version | grep -q 'version 23\.' || { clang-format --version; echo "error: expected clang-format 23" >&2; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,7 +50,11 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          pacman -Syu --noconfirm --needed git just nodejs npm
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
+          pacman -Syu --noconfirm --needed git just nodejs npm || exit 1
+          pacman-key --populate archlinux || exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +73,9 @@ jobs:
       - &arch-deps
         name: Install dependencies
         run: |
+          chmod 700 /etc/pacman.d/gnupg || exit 1
+          pacman-key --init || exit 1
+          pacman-key --populate archlinux || exit 1
           pacman -Syu --noconfirm --needed \
             base-devel git meson ninja pkgconf ccache zstd \
             wayland wayland-protocols \
@@ -77,7 +88,8 @@ jobs:
             libqalculate libxml2 \
             md4c tomlplusplus libical \
             nlohmann-json stb \
-            jemalloc just clang
+            jemalloc just clang || exit 1
+          pacman-key --populate archlinux || exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
