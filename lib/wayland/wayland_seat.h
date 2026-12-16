@@ -238,7 +238,7 @@ private:
   // An input callback can re-enter Wayland dispatch. Keep each active batch
   // reachable so teardown can invalidate even events detached from the pending queues.
   struct PointingFrame {
-    PointingFrame(PointingFrame*& active, std::vector<PointerEvent>& pending, PointerSource source);
+    PointingFrame(PointingFrame*& activeFrame, std::vector<PointerEvent>& pending, PointerSource source);
     ~PointingFrame();
     PointingFrame(const PointingFrame&) = delete;
     PointingFrame& operator=(const PointingFrame&) = delete;

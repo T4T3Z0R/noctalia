@@ -1865,15 +1865,11 @@ bool PanelManager::onPointerEvent(const PointerEvent& event) {
   }
 
   if (m_attachedPopupCount > 0 && !cancel) {
-    if (event.surface == m_wlSurface) {
+    if (event.surface == m_wlSurface && event.source.isMouse()) {
       if (event.type == PointerEvent::Type::Enter) {
-        if (event.source.isMouse()) {
-          m_pointerInside = true;
-        }
+        m_pointerInside = true;
       } else if (event.type == PointerEvent::Type::Leave) {
-        if (event.source.isMouse()) {
-          m_pointerInside = false;
-        }
+        m_pointerInside = false;
       }
     }
     return false;

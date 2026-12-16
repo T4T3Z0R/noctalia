@@ -1677,10 +1677,8 @@ bool WindowSwitcher::onPointerEvent(const PointerEvent& event) {
     }
     return event.targets(target->surface->wlSurface(), target->pointerInside);
   case PointerEvent::Type::Motion:
-    if (onTarget) {
-      if (event.source.isMouse()) {
-        target->pointerInside = true;
-      }
+    if (onTarget && event.source.isMouse()) {
+      target->pointerInside = true;
     }
     if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
       target->inputDispatcher.pointerMotion(
@@ -1691,10 +1689,8 @@ bool WindowSwitcher::onPointerEvent(const PointerEvent& event) {
     return false;
   case PointerEvent::Type::Button: {
     const bool pressed = event.pressed;
-    if (onTarget) {
-      if (event.source.isMouse()) {
-        target->pointerInside = true;
-      }
+    if (onTarget && event.source.isMouse()) {
+      target->pointerInside = true;
     }
     if (!event.targets(target->surface->wlSurface(), target->pointerInside)) {
       if (pressed) {

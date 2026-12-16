@@ -92,7 +92,7 @@ namespace {
       TEST_CHECK(wl_client_create(m_server, sockets[0]) != nullptr);
       TEST_CHECK(setenv("WAYLAND_SOCKET", std::to_string(sockets[1]).c_str(), 1) == 0);
       {
-        std::jthread server([this](std::stop_token stop) {
+        std::jthread server([this](const std::stop_token& stop) {
           while (!stop.stop_requested()) {
             serve(5);
           }

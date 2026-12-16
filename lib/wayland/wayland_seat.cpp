@@ -691,10 +691,10 @@ void WaylandSeat::handlePointerAxisValue120(
 }
 
 WaylandSeat::PointingFrame::PointingFrame(
-    PointingFrame*& active, std::vector<PointerEvent>& pending, PointerSource source
+    PointingFrame*& activeFrame, std::vector<PointerEvent>& pending, PointerSource source
 )
-    : active(active), previous(active), events(std::exchange(pending, {})), source(source) {
-  active = this;
+    : active(activeFrame), previous(activeFrame), events(std::exchange(pending, {})), source(source) {
+  activeFrame = this;
 }
 
 WaylandSeat::PointingFrame::~PointingFrame() { active = previous; }
@@ -845,7 +845,7 @@ void WaylandSeat::handleTouchFrame(void* data, wl_touch* touch) {
   }
   PointingFrame frame(self->m_activePointingFrame, self->m_pendingTouchEvents, {PointerSource::Kind::Touch});
 
-  for (const auto event : frame.events) {
+  for (const auto& event : frame.events) {
     if (event.surface == nullptr) {
       continue;
     }
@@ -856,7 +856,8 @@ void WaylandSeat::handleTouchFrame(void* data, wl_touch* touch) {
     } else if (event.type == PointerEvent::Type::Leave) {
       self->m_dispatchedTouchSurface = nullptr;
     }
-    self->dispatchPointerEvent(event);
+    // Preserve a stable snapshot while callbacks can invalidate queued events.
+    self->dispatchPointerEvent(PointerEvent{event});
   }
 }
 

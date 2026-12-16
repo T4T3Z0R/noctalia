@@ -429,10 +429,8 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
       break;
     case PointerEvent::Type::Motion:
       if (event.targets(sub->wlSurface, sub->pointerInside)) {
-        if (onSub) {
-          if (event.source.isMouse()) {
-            sub->pointerInside = true;
-          }
+        if (onSub && event.source.isMouse()) {
+          sub->pointerInside = true;
         }
         sub->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
         subConsumed = true;
@@ -440,10 +438,8 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
       break;
     case PointerEvent::Type::Button:
       if (event.targets(sub->wlSurface, sub->pointerInside)) {
-        if (onSub) {
-          if (event.source.isMouse()) {
-            sub->pointerInside = true;
-          }
+        if (onSub && event.source.isMouse()) {
+          sub->pointerInside = true;
         }
         const bool pressed = event.pressed;
         sub->inputDispatcher.pointerButton(
@@ -455,10 +451,8 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
       break;
     case PointerEvent::Type::Axis:
       if (event.targets(sub->wlSurface, sub->pointerInside)) {
-        if (onSub) {
-          if (event.source.isMouse()) {
-            sub->pointerInside = true;
-          }
+        if (onSub && event.source.isMouse()) {
+          sub->pointerInside = true;
         }
         subConsumed = sub->inputDispatcher.pointerAxis(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
@@ -509,10 +503,8 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Motion:
     if (event.targets(inst->wlSurface, inst->pointerInside)) {
-      if (onThisSurface) {
-        if (event.source.isMouse()) {
-          inst->pointerInside = true;
-        }
+      if (onThisSurface && event.source.isMouse()) {
+        inst->pointerInside = true;
       }
       inst->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
       consumed = true;
@@ -520,10 +512,8 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Button:
     if (event.targets(inst->wlSurface, inst->pointerInside)) {
-      if (onThisSurface) {
-        if (event.source.isMouse()) {
-          inst->pointerInside = true;
-        }
+      if (onThisSurface && event.source.isMouse()) {
+        inst->pointerInside = true;
       }
       const bool pressed = event.pressed;
       inst->inputDispatcher.pointerButton(
@@ -538,10 +528,8 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Axis:
     if (event.targets(inst->wlSurface, inst->pointerInside)) {
-      if (onThisSurface) {
-        if (event.source.isMouse()) {
-          inst->pointerInside = true;
-        }
+      if (onThisSurface && event.source.isMouse()) {
+        inst->pointerInside = true;
       }
       consumed = inst->inputDispatcher.pointerAxis(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,

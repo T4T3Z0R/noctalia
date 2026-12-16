@@ -2111,10 +2111,8 @@ namespace capture {
       }
       return false;
     case PointerEvent::Type::Motion:
-      if (onTarget) {
-        if (event.source.isMouse()) {
-          target->pointerInside = true;
-        }
+      if (onTarget && event.source.isMouse()) {
+        target->pointerInside = true;
       }
       if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
         if (m_toolbarDragInstance == target && target->inputDispatcher.pointerCaptured(event.source)) {
@@ -2128,10 +2126,8 @@ namespace capture {
       }
       return false;
     case PointerEvent::Type::Button: {
-      if (onTarget) {
-        if (event.source.isMouse()) {
-          target->pointerInside = true;
-        }
+      if (onTarget && event.source.isMouse()) {
+        target->pointerInside = true;
       }
       if (!event.targets(target->surface->wlSurface(), target->pointerInside)) {
         return false;

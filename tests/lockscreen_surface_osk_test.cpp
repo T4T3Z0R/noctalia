@@ -173,7 +173,7 @@ struct LockSurfaceOskTest {
     auto& outputs = display.outputs;
     outputs = {
         {.connectorName = "DP-1",
-         .output = reinterpret_cast<wl_output*>(&display.identities[0]),
+         .output = reinterpret_cast<wl_output*>(display.identities.data()),
          .width = 1920,
          .height = 1080,
          .logicalWidth = 1920,

@@ -1037,10 +1037,8 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Motion:
     if (targetsWindow) {
-      if (onThis) {
-        if (event.source.isMouse()) {
-          m_pointerInside = true;
-        }
+      if (onThis && event.source.isMouse()) {
+        m_pointerInside = true;
       }
       m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
       consumed = true;
@@ -1049,10 +1047,8 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
   case PointerEvent::Type::Button: {
     const bool pressed = event.pressed;
     if (targetsWindow) {
-      if (onThis) {
-        if (event.source.isMouse()) {
-          m_pointerInside = true;
-        }
+      if (onThis && event.source.isMouse()) {
+        m_pointerInside = true;
       }
       m_inputDispatcher.pointerMotion(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source

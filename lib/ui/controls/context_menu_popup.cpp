@@ -345,10 +345,8 @@ bool ContextMenuPopup::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Motion:
     if (mapped || event.targets(m_wlSurface, m_pointerInside)) {
-      if (onPopup) {
-        if (event.source.isMouse()) {
-          m_pointerInside = true;
-        }
+      if (onPopup && event.source.isMouse()) {
+        m_pointerInside = true;
       }
       m_inputDispatcher.pointerMotion(localX, localY, 0, event.source);
       return true;
@@ -356,10 +354,8 @@ bool ContextMenuPopup::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Button:
     if (mapped || event.targets(m_wlSurface, m_pointerInside)) {
-      if (onPopup) {
-        if (event.source.isMouse()) {
-          m_pointerInside = true;
-        }
+      if (onPopup && event.source.isMouse()) {
+        m_pointerInside = true;
       }
       const bool pressed = event.pressed;
       m_inputDispatcher.pointerButton(localX, localY, event.button, pressed, event.serial, event.time, event.source);
@@ -372,10 +368,8 @@ bool ContextMenuPopup::onPointerEvent(const PointerEvent& event) {
     break;
   case PointerEvent::Type::Axis:
     if (event.targets(m_wlSurface, m_pointerInside)) {
-      if (onPopup) {
-        if (event.source.isMouse()) {
-          m_pointerInside = true;
-        }
+      if (onPopup && event.source.isMouse()) {
+        m_pointerInside = true;
       }
       const bool consumed = m_inputDispatcher.pointerAxis(
           localX, localY, event.axis, event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120,

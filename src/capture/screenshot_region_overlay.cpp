@@ -689,9 +689,9 @@ namespace capture {
           applyCursorShape(cursorShapeForDragMode(m_dragMode));
         }
         updateSelectionVisuals();
-        for (auto& instance : m_instances) {
-          if (instance->surface != nullptr) {
-            instance->surface->requestRedraw();
+        for (auto& overlay : m_instances) {
+          if (overlay->surface != nullptr) {
+            overlay->surface->requestRedraw();
           }
         }
       });
@@ -945,10 +945,8 @@ namespace capture {
       }
       return event.targets(target->surface->wlSurface(), target->pointerInside);
     case PointerEvent::Type::Motion:
-      if (onTarget) {
-        if (event.source.isMouse()) {
-          target->pointerInside = true;
-        }
+      if (onTarget && event.source.isMouse()) {
+        target->pointerInside = true;
       }
       if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
         target->inputDispatcher.pointerMotion(
@@ -958,10 +956,8 @@ namespace capture {
       }
       return false;
     case PointerEvent::Type::Button: {
-      if (onTarget) {
-        if (event.source.isMouse()) {
-          target->pointerInside = true;
-        }
+      if (onTarget && event.source.isMouse()) {
+        target->pointerInside = true;
       }
       if (!event.targets(target->surface->wlSurface(), target->pointerInside)) {
         return false;
