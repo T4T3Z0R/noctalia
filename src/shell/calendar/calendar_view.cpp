@@ -678,9 +678,10 @@ namespace calendar_view {
           area->setOnLeave([setHovered] { setHovered(false); });
           area->setOnClick([platform = options.platform, url = link](const InputArea::PointerData&) {
             // The token request dispatches Wayland events, which can destroy the input dispatcher running this click.
-            DeferredCall::callLater([platform, url] {
-              const std::string token = platform != nullptr
-                  ? platform->requestActivationToken(platform->lastPointerSurface())
+            const auto serial = platform != nullptr ? platform->lastInputSerial() : 0;
+            DeferredCall::callLater([platform, url, serial] {
+              const std::string token = platform != nullptr && serial != 0 && platform->lastInputSerial() == serial
+                  ? platform->requestActivationToken(platform->wayland().activationInputSurface())
                   : std::string{};
               (void)net::openInBrowser(url, token);
             });

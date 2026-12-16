@@ -77,6 +77,42 @@ int main() {
   }
 
   {
+    // Interrupted move, erase and draw gestures retain completed content and redo.
+    capture::AnnotationDocument doc;
+    doc.beginInteraction();
+    doc.push(brush(10.0, 10.0));
+    doc.endInteraction();
+    doc.beginInteraction();
+    doc.push(brush(50.0, 50.0));
+    doc.endInteraction();
+    TEST_CHECK(doc.undo());
+
+    doc.beginInteraction();
+    doc.offset(0, 20.0, 30.0);
+    doc.discardInteraction();
+    TEST_NEAR(doc.annotations().front().points.front().x, 10.0, 1e-6);
+
+    doc.beginInteraction();
+    TEST_CHECK(doc.eraseAlong({.x = 10.0, .y = 10.0}, {.x = 10.0, .y = 10.0}, 3.0) == 1);
+    doc.discardInteraction();
+    TEST_CHECK(doc.annotations().size() == 1);
+
+    doc.beginInteraction();
+    doc.push(brush(30.0, 30.0));
+    doc.discardInteraction();
+    TEST_CHECK(doc.annotations().size() == 1 && doc.canUndo() && doc.canRedo());
+    TEST_CHECK(doc.redo() && doc.annotations().size() == 2);
+
+    // Crop has its own preview state and never opens an annotation interaction.
+    doc.setCrop(capture::AnnotationRect{.x = 5.0, .y = 5.0, .width = 10.0, .height = 10.0});
+    const auto previousCrop = doc.crop();
+    doc.setCrop(std::nullopt);
+    doc.discardInteraction();
+    doc.setCrop(previousCrop);
+    TEST_CHECK(doc.annotations().size() == 2 && doc.canUndo() && doc.crop().has_value() && doc.crop()->width == 10.0);
+  }
+
+  {
     // The eraser removes what its swept segment touches and nothing else.
     capture::AnnotationDocument doc;
     doc.push(shape(capture::AnnotationTool::Arrow, 0.0, 0.0, 100.0, 100.0));

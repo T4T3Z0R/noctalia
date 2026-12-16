@@ -1,6 +1,7 @@
 #include "shell/lockscreen/lockscreen_keyboard.h"
 
 #include "render/core/renderer.h"
+#include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
 #include "ui/builders.h"
 #include "ui/controls/button.h"
@@ -9,7 +10,7 @@
 #include "ui/style.h"
 
 #include <algorithm>
-#include <cctype>
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -41,10 +42,13 @@ void LockscreenKeyboardModel::showLetters() noexcept {
   m_oneShotShift = false;
 }
 
+char LockscreenKeyboardModel::characterForKey(char character) const noexcept {
+  return m_oneShotShift && character >= 'a' && character <= 'z' ? static_cast<char>(character - 'a' + 'A') : character;
+}
+
 void LockscreenKeyboardModel::typeCharacter(char character) {
-  char typed = character;
-  if (!m_symbolMode && std::isalpha(static_cast<unsigned char>(character)) != 0) {
-    typed = m_oneShotShift ? static_cast<char>(std::toupper(static_cast<unsigned char>(character))) : character;
+  const char typed = characterForKey(character);
+  if (!m_symbolMode && character >= 'a' && character <= 'z') {
     m_oneShotShift = false;
   }
   if (m_actionCallback) {
@@ -73,7 +77,6 @@ namespace {
         .variant = ButtonVariant::Secondary,
         .onClick = std::move(onClick),
         .configure = [grow](Button& button) {
-          button.setControlHeight(52.0F);
           button.setFlexGrow(grow);
           button.setMinWidth(0.0F);
           button.inputArea()->setFocusable(false);
@@ -104,7 +107,7 @@ namespace {
 
 } // namespace
 
-LockscreenKeyboard::LockscreenKeyboard(Node& parent) {
+LockscreenKeyboard::LockscreenKeyboard(Node& parent, InputDispatcher& input) : m_input(input) {
   auto root = ui::flex(
       FlexDirection::Vertical,
       {
@@ -132,10 +135,7 @@ LockscreenKeyboard::LockscreenKeyboard(Node& parent) {
     syncState();
   });
   for (const char character : std::string_view{"zxcvbnm"}) {
-    addKey(*letterControls, std::string(1, static_cast<char>(std::toupper(character))), 1.0F, [this, character] {
-      m_model.typeCharacter(character);
-      syncState();
-    });
+    addCharacterKey(*letterControls, character);
   }
   addKey(*letterControls, "⌫", 1.4F, [this] { m_model.backspace(); });
   addControlRow(*m_letterRows, false);
@@ -164,36 +164,74 @@ void LockscreenKeyboard::show() {
 }
 
 void LockscreenKeyboard::hide() {
+  m_input.cancelPointerCaptureUnder(*m_root);
   m_model.hide();
   syncState();
 }
 
 void LockscreenKeyboard::reset() {
+  m_input.cancelPointerCaptureUnder(*m_root);
   m_model.reset();
   syncState();
 }
 
-void LockscreenKeyboard::arrange(Renderer& renderer, float width, float height) {
-  const float keyboardHeight = std::min({height, 360.0F, std::max(304.0F, height * 0.38F)});
-  m_root->arrange(renderer, LayoutRect{0.0F, height - keyboardHeight, width, keyboardHeight});
+void LockscreenKeyboard::setEnabled(bool enabled) {
+  if (!enabled && m_root->hitTestVisible()) {
+    m_input.cancelPointerCaptureUnder(*m_root);
+  }
+  m_root->setHitTestVisible(enabled);
+}
+
+bool LockscreenKeyboard::acceptsActions() const noexcept {
+  return m_model.visible() && m_root->visible() && m_root->hitTestVisible();
+}
+
+void LockscreenKeyboard::arrange(Renderer& renderer, const LayoutRect& rect) {
+  const bool shortKeys = rect.height < 240.0F;
+  const bool narrowKeys = rect.width < 540.0F;
+  const float paddingV = shortKeys ? Style::spaceXs : Style::spaceSm;
+  const float paddingH = narrowKeys ? Style::spaceXs : Style::spaceSm;
+  const float rowGap = shortKeys ? 2.0F : Style::spaceXs;
+  m_root->setPadding(paddingV, paddingH);
+  for (Flex* rows : {m_letterRows, m_symbolRows}) {
+    const auto rowCount = static_cast<float>(rows->children().size());
+    const float keyHeight =
+        std::min(52.0F, std::floor((rect.height - 2.0F * paddingV - (rowCount - 1.0F) * rowGap) / rowCount));
+    rows->setGap(rowGap);
+    for (const auto& row : rows->children()) {
+      static_cast<Flex&>(*row).setGap(narrowKeys ? 2.0F : Style::spaceXs);
+      for (const auto& key : row->children()) {
+        auto& button = static_cast<Button&>(*key);
+        button.setControlHeight(keyHeight);
+        button.setFontSize(shortKeys || narrowKeys ? Style::fontSizeCaption : Style::fontSizeBody);
+        button.setPadding(shortKeys ? 1.0F : Style::spaceSm, narrowKeys ? 2.0F : Style::spaceSm);
+      }
+    }
+  }
+  m_root->arrange(renderer, rect);
+}
+
+void LockscreenKeyboard::addCharacterKey(Flex& row, char character) {
+  auto* key = addKey(row, std::string(1, character), 1.0F, [this, character] {
+    m_model.typeCharacter(character);
+    syncState();
+  });
+  if (character >= 'a' && character <= 'z') {
+    m_letterKeys.emplace_back(key, character);
+  }
 }
 
 void LockscreenKeyboard::addCharacterRow(Flex& parent, std::string_view characters) {
   auto* row = addRow(parent);
   for (const char character : characters) {
-    addKey(
-        *row, std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(character)))), 1.0F,
-        [this, character] {
-          m_model.typeCharacter(character);
-          syncState();
-        }
-    );
+    addCharacterKey(*row, character);
   }
 }
 
 void LockscreenKeyboard::addControlRow(Flex& parent, bool symbols) {
   auto* row = addRow(parent);
   addKey(*row, symbols ? "ABC" : "?123", 1.5F, [this, symbols] {
+    m_input.cancelPointerCaptureUnder(symbols ? *m_symbolRows : *m_letterRows);
     if (symbols) {
       m_model.showLetters();
     } else {
@@ -219,4 +257,8 @@ void LockscreenKeyboard::syncState() {
   m_letterRows->setVisible(!m_model.symbolMode());
   m_symbolRows->setVisible(m_model.symbolMode());
   m_shiftButton->setSelected(m_model.oneShotShift());
+  for (const auto& [key, character] : m_letterKeys) {
+    const char label = m_model.characterForKey(character);
+    key->setText(std::string_view(&label, 1));
+  }
 }

@@ -3,6 +3,7 @@
 #include "render/scene/input_dispatcher.h"
 #include "ui/popup_chrome.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -53,7 +54,8 @@ namespace shell::dock {
   [[nodiscard]] std::unique_ptr<DockPopup> createItemMenu(
       CompositorPlatform& platform, ConfigService& config, RenderContext& renderContext,
       zwlr_layer_surface_v1* parentLayerSurface, wl_output* output, const DockConfig& dockConfig,
-      const DesktopEntry& entry, const std::vector<ToplevelInfo>& windows, const DockMenuCallbacks& callbacks
+      const DesktopEntry& entry, const std::vector<ToplevelInfo>& windows, const PointerEvent& pointing,
+      std::uint32_t pressSerial, const DockMenuCallbacks& callbacks
   );
 
 } // namespace shell::dock

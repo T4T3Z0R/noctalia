@@ -1930,7 +1930,7 @@ void Bar::reevaluateAutoHideAfterPopup() {
       instance->lastPointerSx = static_cast<float>(m_platform->lastPointerX());
       instance->lastPointerSy = static_cast<float>(m_platform->lastPointerY());
       instance->inputDispatcher.pointerEnter(
-          instance->lastPointerSx, instance->lastPointerSy, m_platform->lastInputSerial()
+          instance->lastPointerSx, instance->lastPointerSy, m_platform->wayland().pointerEnterSerial()
       );
       m_hoveredInstance = instance.get();
     } else {
@@ -2327,7 +2327,7 @@ void Bar::endAttachedPopup(wl_surface* surface) {
     instance->lastPointerSx = static_cast<float>(m_platform->lastPointerX());
     instance->lastPointerSy = static_cast<float>(m_platform->lastPointerY());
     instance->inputDispatcher.pointerEnter(
-        instance->lastPointerSx, instance->lastPointerSy, m_platform->lastInputSerial()
+        instance->lastPointerSx, instance->lastPointerSy, m_platform->wayland().pointerEnterSerial()
     );
   } else {
     instance->inputDispatcher.pointerLeave();
@@ -3813,7 +3813,7 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
   BarInstance* targetInstance = nullptr;
   if (event.surface != nullptr) {
     targetInstance = instanceForSurface(event.surface);
-  } else {
+  } else if (event.source.isMouse()) {
     targetInstance = m_hoveredInstance;
   }
 
@@ -3829,7 +3829,7 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
     return routeGroup(instance.startWidgets) || routeGroup(instance.centerWidgets) || routeGroup(instance.endWidgets);
   };
   if (targetInstance != nullptr) {
-    if (!instanceAcceptsPointerInput(*targetInstance)) {
+    if (event.type != PointerEvent::Type::Cancel && !instanceAcceptsPointerInput(*targetInstance)) {
       clearInstancePointerState(*targetInstance);
       return false;
     }
@@ -3844,16 +3844,21 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
     }
   }
 
-  if (targetInstance != nullptr && targetInstance->attachedPopupCount > 0) {
+  if (targetInstance != nullptr && targetInstance->attachedPopupCount > 0 && event.type != PointerEvent::Type::Cancel) {
     switch (event.type) {
     case PointerEvent::Type::Enter:
-      m_hoveredInstance = targetInstance;
-      targetInstance->pointerInside = true;
+      if (event.source.isMouse()) {
+        m_hoveredInstance = targetInstance;
+        targetInstance->pointerInside = true;
+      }
       break;
+    case PointerEvent::Type::Cancel:
     case PointerEvent::Type::Leave:
-      targetInstance->pointerInside = false;
-      if (m_hoveredInstance == targetInstance) {
-        m_hoveredInstance = nullptr;
+      if (event.source.isMouse()) {
+        targetInstance->pointerInside = false;
+        if (m_hoveredInstance == targetInstance) {
+          m_hoveredInstance = nullptr;
+        }
       }
       break;
     case PointerEvent::Type::Motion:
@@ -3876,75 +3881,79 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
 
   switch (event.type) {
   case PointerEvent::Type::Enter: {
-    auto it = m_surfaceMap.find(event.surface);
-    if (it == m_surfaceMap.end()) {
+    if (targetInstance == nullptr) {
       break;
     }
-    m_hoveredInstance = it->second;
-    BarInstance* const entered = m_hoveredInstance;
-    entered->lastPointerSx = static_cast<float>(event.sx);
-    entered->lastPointerSy = static_cast<float>(event.sy);
-    entered->pointerInside = true;
-    entered->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
-    // pointerEnter can re-enter the Wayland event loop (tooltip popup work),
-    // which may clear or change m_hoveredInstance before we dereference it.
-    if (m_hoveredInstance != entered) {
-      break;
+    const auto sx = static_cast<float>(event.sx);
+    const auto sy = static_cast<float>(event.sy);
+    if (event.source.isMouse()) {
+      m_hoveredInstance = targetInstance;
+      targetInstance->lastPointerSx = sx;
+      targetInstance->lastPointerSy = sy;
+      targetInstance->pointerInside = true;
     }
-    if (barSupportsSlideBehavior(m_hoveredInstance->barConfig) && m_hoveredInstance->sceneRoot != nullptr) {
-      revealAutoHideBar(*m_hoveredInstance);
+    targetInstance->inputDispatcher.pointerEnter(sx, sy, event.serial, event.source);
+    // Hover callbacks may dispatch Wayland events and retire the instance.
+    if (instanceForSurface(event.surface) != targetInstance) {
+      return false;
+    }
+    if (barSupportsSlideBehavior(targetInstance->barConfig) && targetInstance->sceneRoot != nullptr) {
+      revealAutoHideBar(*targetInstance);
     }
     break;
   }
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave: {
-    if (m_hoveredInstance != nullptr) {
-      m_hoveredInstance->pointerInside = false;
-      m_hoveredInstance->inputDispatcher.pointerLeave();
-      updateAccordionExpansion(*m_hoveredInstance, nullptr);
-      updateWidgetPeek(*m_hoveredInstance, nullptr);
-      const bool suppressAutoHide =
-          (m_autoHideSuppressionCallback != nullptr) ? m_autoHideSuppressionCallback(*m_hoveredInstance) : false;
-      if (barPointerHideAllowed(*m_hoveredInstance) && !suppressAutoHide) {
-        startHideFadeOut(*m_hoveredInstance);
+    if (targetInstance == nullptr) {
+      break;
+    }
+    targetInstance->inputDispatcher.pointerLeave(event.source);
+    if (event.source.isMouse() && instanceForSurface(event.surface) == targetInstance) {
+      targetInstance->pointerInside = false;
+      updateAccordionExpansion(*targetInstance, nullptr);
+      updateWidgetPeek(*targetInstance, nullptr);
+      const bool suppressAutoHide = m_autoHideSuppressionCallback && m_autoHideSuppressionCallback();
+      if (barPointerHideAllowed(*targetInstance) && !suppressAutoHide) {
+        startHideFadeOut(*targetInstance);
       }
-      m_hoveredInstance = nullptr;
+      if (m_hoveredInstance == targetInstance) {
+        m_hoveredInstance = nullptr;
+      }
     }
     break;
   }
   case PointerEvent::Type::Motion: {
-    if (m_hoveredInstance == nullptr) {
+    if (targetInstance == nullptr) {
       break;
     }
-    BarInstance* const hovered = m_hoveredInstance;
-    hovered->lastPointerSx = static_cast<float>(event.sx);
-    hovered->lastPointerSy = static_cast<float>(event.sy);
-    hovered->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
-    // pointerMotion can re-enter the Wayland event loop (tooltip popup work),
-    // which may clear or change m_hoveredInstance before we dereference it.
-    if (m_hoveredInstance != hovered) {
-      break;
+    const auto sx = static_cast<float>(event.sx);
+    const auto sy = static_cast<float>(event.sy);
+    if (event.source.isMouse()) {
+      targetInstance->lastPointerSx = sx;
+      targetInstance->lastPointerSy = sy;
     }
-    updateAccordionExpansion(*hovered, hovered->inputDispatcher.hoveredArea());
+    targetInstance->inputDispatcher.pointerMotion(sx, sy, 0, event.source);
+    if (event.source.isMouse() && m_hoveredInstance == targetInstance) {
+      updateAccordionExpansion(*targetInstance, targetInstance->inputDispatcher.hoveredArea());
+    }
     break;
   }
   case PointerEvent::Type::Button: {
-    if (m_hoveredInstance == nullptr) {
+    if (targetInstance == nullptr) {
       break;
     }
-    m_hoveredInstance->lastPointerSx = static_cast<float>(event.sx);
-    m_hoveredInstance->lastPointerSy = static_cast<float>(event.sy);
     const auto sx = static_cast<float>(event.sx);
     const auto sy = static_cast<float>(event.sy);
-    bool pressed = event.pressed;
-    consumed = m_hoveredInstance->inputDispatcher.pointerButton(
-        sx, sy, event.button, pressed, event.serial, event.time, event.touch
-    );
-    if (pressed
-        && !consumed
-        && handleBarDeadZoneButton(*m_hoveredInstance, sx, sy, event.button, m_platform, m_actionDispatcher)) {
-      consumed = true;
+    if (event.source.isMouse()) {
+      targetInstance->lastPointerSx = sx;
+      targetInstance->lastPointerSy = sy;
     }
-
+    consumed = targetInstance->inputDispatcher.pointerButton(
+        sx, sy, event.button, event.pressed, event.serial, event.time, event.source
+    );
+    if (event.pressed && !consumed && instanceForSurface(event.surface) == targetInstance) {
+      consumed = handleBarDeadZoneButton(*targetInstance, sx, sy, event.button, m_platform, m_actionDispatcher);
+    }
     break;
   }
   case PointerEvent::Type::Axis: {
@@ -3966,14 +3975,13 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
   }
   }
 
-  // Trigger redraw if any widget changed visual state
-  if (m_hoveredInstance != nullptr
-      && m_hoveredInstance->sceneRoot != nullptr
-      && (m_hoveredInstance->sceneRoot->paintDirty() || m_hoveredInstance->sceneRoot->layoutDirty())) {
-    if (m_hoveredInstance->sceneRoot->layoutDirty()) {
-      m_hoveredInstance->surface->requestLayout();
-    } else {
-      m_hoveredInstance->surface->requestRedraw();
+  // Resolve again after dispatch, which can close or rebuild the surface.
+  auto* redraw = event.surface != nullptr ? instanceForSurface(event.surface) : m_hoveredInstance;
+  if (redraw != nullptr && redraw->sceneRoot != nullptr) {
+    if (redraw->sceneRoot->layoutDirty()) {
+      redraw->surface->requestLayout();
+    } else if (redraw->sceneRoot->paintDirty()) {
+      redraw->surface->requestRedraw();
     }
   }
 

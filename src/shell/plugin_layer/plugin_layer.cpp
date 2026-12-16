@@ -336,18 +336,23 @@ void PluginLayer::onPointerEvent(const PointerEvent& event) {
   const auto y = static_cast<float>(event.sy);
   switch (event.type) {
   case PointerEvent::Type::Enter:
-    m_pointerInside = true;
-    m_inputDispatcher.pointerEnter(x, y, event.serial);
+    if (event.source.isMouse()) {
+      m_pointerInside = true;
+    }
+    m_inputDispatcher.pointerEnter(x, y, event.serial, event.source);
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    m_pointerInside = false;
-    m_inputDispatcher.pointerLeave();
+    if (event.source.isMouse()) {
+      m_pointerInside = false;
+    }
+    m_inputDispatcher.pointerLeave(event.source);
     break;
   case PointerEvent::Type::Motion:
-    m_inputDispatcher.pointerMotion(x, y, event.serial);
+    m_inputDispatcher.pointerMotion(x, y, event.serial, event.source);
     break;
   case PointerEvent::Type::Button:
-    m_inputDispatcher.pointerButton(x, y, event.button, event.pressed, event.serial, event.time, event.touch);
+    m_inputDispatcher.pointerButton(x, y, event.button, event.pressed, event.serial, event.time, event.source);
     break;
   case PointerEvent::Type::Axis:
     m_inputDispatcher.pointerAxis(

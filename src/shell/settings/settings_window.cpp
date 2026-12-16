@@ -257,7 +257,7 @@ bool SettingsWindow::shouldUseModalDialogs() const noexcept {
   }
   wl_surface* source = m_wayland->lastInputSource() == WaylandSeat::InputSource::Keyboard
       ? m_wayland->lastKeyboardSurface()
-      : m_wayland->lastPointerSurface();
+      : m_wayland->currentPointingEvent().surface;
   return source != nullptr && ownsKeyboardSurface(source);
 }
 
@@ -1011,42 +1011,57 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
   }
 
   wl_surface* const ws = m_surface->wlSurface();
-  const bool onThis = (event.surface != nullptr && event.surface == ws);
+  const bool onThis = event.surface != nullptr && event.surface == ws;
+  const bool targetsWindow = event.targets(ws, m_pointerInside);
   bool consumed = false;
 
   switch (event.type) {
   case PointerEvent::Type::Enter:
     if (onThis) {
-      m_pointerInside = true;
-      m_inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+      if (event.source.isMouse()) {
+        m_pointerInside = true;
+      }
+      m_inputDispatcher.pointerEnter(
+          static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+      );
     }
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
     if (onThis) {
-      m_pointerInside = false;
-      m_inputDispatcher.pointerLeave();
+      if (event.source.isMouse()) {
+        m_pointerInside = false;
+      }
+      m_inputDispatcher.pointerLeave(event.source);
     }
     break;
   case PointerEvent::Type::Motion:
-    if (onThis || m_pointerInside) {
+    if (targetsWindow) {
       if (onThis) {
-        m_pointerInside = true;
+        if (event.source.isMouse()) {
+          m_pointerInside = true;
+        }
       }
-      const std::uint32_t serial = m_wayland != nullptr ? m_wayland->lastInputSerial() : 0;
-      m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), serial);
-      consumed = m_pointerInside;
+      m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
+      consumed = true;
     }
     break;
   case PointerEvent::Type::Button: {
     const bool pressed = event.pressed;
-    if (onThis || m_pointerInside) {
+    if (targetsWindow) {
       if (onThis) {
-        m_pointerInside = true;
+        if (event.source.isMouse()) {
+          m_pointerInside = true;
+        }
       }
-      m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+      m_inputDispatcher.pointerMotion(
+          static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+      );
       if (pressed
+          && m_inputDispatcher.acceptsPointer(event.source)
+          && !m_inputDispatcher.pointerCaptured()
           && event.button == BTN_LEFT
-          && m_inputDispatcher.hoveredArea() == nullptr
+          && m_inputDispatcher.inputAreaAt(static_cast<float>(event.sx), static_cast<float>(event.sy)) == nullptr
           && headerDragRegionContains(static_cast<float>(event.sx), static_cast<float>(event.sy))) {
         m_surface->beginMove(event.serial);
         consumed = true;
@@ -1054,13 +1069,16 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
       }
       // A click that neither confirms nor moves a pending reset (empty space, labels, header) cancels it. Buttons act
       // on release, so compare the pending state across the release dispatch.
-      const bool releaseLeft = !pressed && event.button == BTN_LEFT;
+      const bool releaseLeft = !pressed
+          && event.button == BTN_LEFT
+          && (m_inputDispatcher.pointerCaptured(event.source)
+              || (event.source.isMouse() && m_inputDispatcher.acceptsPointer(event.source)));
       const auto pendingPageScope = releaseLeft ? m_pendingResetPageScope : std::string{};
       const auto pendingSettingPaths =
           releaseLeft ? m_pendingResetSettingPaths : decltype(m_pendingResetSettingPaths){};
       m_inputDispatcher.pointerButton(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-          event.touch
+          event.source
       );
       if (releaseLeft
           && (!pendingPageScope.empty() || !pendingSettingPaths.empty())
@@ -1071,12 +1089,12 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
         m_rebuildRequested = true;
         m_surface->requestLayout();
       }
-      consumed = m_pointerInside;
+      consumed = true;
     }
     break;
   }
   case PointerEvent::Type::Axis:
-    if (m_pointerInside) {
+    if (targetsWindow) {
       m_inputDispatcher.pointerAxis(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
           event.axisDiscrete, event.axisValue120, event.axisLines

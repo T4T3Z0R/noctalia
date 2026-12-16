@@ -1188,6 +1188,12 @@ if build_tests
     command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
   )
 
+  _tablet_test_server_h = custom_target('tablet-test-server-header',
+    input: wayland_protos_dir / 'unstable/tablet/tablet-unstable-v2.xml',
+    output: 'tablet-test-server-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+
   _generated_headers += [_wlr_screencopy_test_server_h, _idle_test_server_h, _text_input_test_server_h]
 
   # Tests of lib/ code link only the UI library (and its codec pack).
@@ -1298,6 +1304,7 @@ if build_tests
     'keyboard_layout_label',
     'labwc_occupancy',
     'lockscreen_keyboard',
+    'lockscreen_surface_osk',
     'lane_selection_token',
     'launcher_category_state',
     'location_service',
@@ -1426,6 +1433,13 @@ if build_tests
     override_options: ['b_ndebug=false'],
   )
   test('text_input_service', text_input_service_exe)
+
+  tablet_input_exe = executable('wayland_tablet_input_test',
+    sources: files('tests/wayland_tablet_input_test.cpp') + [_tablet_test_server_h],
+    dependencies: [_ui_test_dep, wayland_server_dep, dependency('threads')],
+    override_options: ['b_ndebug=false'],
+  )
+  test('wayland_tablet_input', tablet_input_exe)
 
   screencopy_connection_isolation_exe = executable('screencopy_connection_isolation_test',
     sources: files('tests/screencopy_connection_isolation_test.cpp') + [_wlr_screencopy_test_server_h],

@@ -206,8 +206,6 @@ void InputArea::resetScrollAccumulators() noexcept {
 
 void InputArea::dispatchLeave() {
   m_hovered = false;
-  m_pressed = false;
-  m_pressedButton = 0;
   resetScrollAccumulators();
   if (m_onLeave) {
     m_onLeave();

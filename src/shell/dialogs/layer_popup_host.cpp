@@ -75,7 +75,7 @@ std::optional<LayerPopupParentContext> LayerPopupHostRegistry::resolveForInput(W
       return context;
     }
   } else {
-    if (auto context = trySurface(wayland.lastPointerSurface()); context.has_value()) {
+    if (auto context = trySurface(wayland.currentPointingEvent().surface); context.has_value()) {
       return context;
     }
     if (auto context = trySurface(wayland.lastKeyboardSurface()); context.has_value()) {

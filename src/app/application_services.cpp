@@ -1727,9 +1727,9 @@ void Application::initEarlySessionBusAndTray() {
         *m_trayService, m_configService.config(), m_configService.config().osd.kinds.keyboardLayout
     );
   });
-  m_trayService->setMenuToggleCallback([this](const std::string& itemId, float contentScale) {
-    m_trayMenu.toggleForItem(itemId, contentScale);
-  });
+  m_trayService->setMenuToggleActionFactory([this](
+                                                const std::string& itemId, float contentScale, std::uint32_t serial
+                                            ) { return m_trayMenu.toggleAction(itemId, contentScale, serial); });
   startTrayService();
 }
 

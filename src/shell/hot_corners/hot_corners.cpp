@@ -207,21 +207,22 @@ bool HotCorners::onPointerEvent(const PointerEvent& event) {
         switch (event.type) {
         case PointerEvent::Type::Enter:
           corner->inputDispatcher.pointerEnter(
-              static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial
+              static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
           );
           return true;
+        case PointerEvent::Type::Cancel:
         case PointerEvent::Type::Leave:
-          corner->inputDispatcher.pointerLeave();
+          corner->inputDispatcher.pointerLeave(event.source);
           return true;
         case PointerEvent::Type::Motion:
           corner->inputDispatcher.pointerMotion(
-              static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial
+              static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
           );
           return true;
         case PointerEvent::Type::Button:
           return corner->inputDispatcher.pointerButton(
               static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
-              event.time, event.touch
+              event.time, event.source
           );
         case PointerEvent::Type::Axis:
           return corner->inputDispatcher.pointerAxis(

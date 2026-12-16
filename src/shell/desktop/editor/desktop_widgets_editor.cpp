@@ -2444,13 +2444,39 @@ void DesktopWidgetsEditor::finishDrag() {
   }
 }
 
+void DesktopWidgetsEditor::cancelDrag() {
+  if (m_drag.mode == DragMode::Lasso) {
+    if (OverlaySurface* surface = findSurface(m_drag.surfaceOutputName);
+        surface != nullptr && surface->lassoBox != nullptr) {
+      surface->lassoBox->setVisible(false);
+    }
+  } else if (!m_drag.widgetId.empty()) {
+    const auto restoreTransform = [this](const std::string& id, const DesktopWidgetState& initial) {
+      if (DesktopWidgetState* state = findWidgetState(id); state != nullptr) {
+        state->cx = initial.cx;
+        state->cy = initial.cy;
+        state->rotationRad = initial.rotationRad;
+        state->boxWidth = initial.boxWidth;
+        state->boxHeight = initial.boxHeight;
+        state->outputName = initial.outputName;
+      }
+    };
+    restoreTransform(m_drag.widgetId, m_drag.initialState);
+    for (const auto& [id, initial] : m_drag.groupInitialStates) {
+      restoreTransform(id, initial.state);
+    }
+  }
+  m_drag = {};
+  requestLayout();
+}
+
 bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
   if (!m_open) {
     return false;
   }
 
   wl_surface* eventSurface = event.surface;
-  if (eventSurface == nullptr && m_wayland != nullptr) {
+  if (eventSurface == nullptr && event.source.isMouse() && m_wayland != nullptr) {
     // wl_pointer.motion does not carry the surface; reuse the seat's current
     // pointer focus so drags continue after the initial press.
     eventSurface = m_wayland->lastPointerSurface();
@@ -2473,21 +2499,42 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
     return false;
   }
 
+  const bool dragOwner = surface->inputDispatcher.pointerCaptured(event.source);
+  if (m_drag.mode != DragMode::None && !dragOwner) {
+    return true;
+  }
+
   m_currentEventOutputName = surface->outputName;
   m_currentEventSceneX = static_cast<float>(event.sx);
   m_currentEventSceneY = static_cast<float>(event.sy);
 
   switch (event.type) {
   case PointerEvent::Type::Enter:
-    surface->pointerInside = true;
-    surface->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    if (event.source.isMouse()) {
+      surface->pointerInside = true;
+    }
+    surface->inputDispatcher.pointerEnter(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    surface->pointerInside = false;
-    surface->inputDispatcher.pointerLeave();
+    if (event.source.isMouse()) {
+      surface->pointerInside = false;
+    }
+    surface->inputDispatcher.pointerLeave(event.source);
+    if (dragOwner && m_drag.mode != DragMode::None) {
+      if (event.type == PointerEvent::Type::Cancel) {
+        cancelDrag();
+      } else {
+        finishDrag();
+      }
+    }
     break;
   case PointerEvent::Type::Motion:
-    surface->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    surface->inputDispatcher.pointerMotion(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     // An active drag tracks the pointer everywhere, not just while it stays over the handle's input
     // area — otherwise dragging a scale handle outward (growing the widget) stops updating once the
     // pointer leaves the handle.
@@ -2498,9 +2545,9 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
   case PointerEvent::Type::Button:
     surface->inputDispatcher.pointerButton(
         static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
-        event.time, event.touch
+        event.time, event.source
     );
-    if (!event.pressed && m_drag.mode != DragMode::None && event.button == BTN_LEFT) {
+    if (!event.pressed && dragOwner && m_drag.mode != DragMode::None && event.button == BTN_LEFT) {
       finishDrag();
     }
     break;

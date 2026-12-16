@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/input/pointer_source.h"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -38,19 +40,21 @@ public:
   );
 
   // Dispatch Wayland pointer events into the scene graph
-  void pointerEnter(float x, float y, std::uint32_t serial);
-  void pointerLeave();
-  void pointerMotion(float x, float y, std::uint32_t serial);
+  void pointerEnter(float x, float y, std::uint32_t serial, PointerSource source = {});
+  void pointerLeave(PointerSource source = {});
+  void pointerMotion(float x, float y, std::uint32_t serial, PointerSource source = {});
   void syncPointerHover();
   // Returns true if the event was consumed by a scene widget
   bool pointerButton(
-      float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time, bool touch
+      float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time,
+      PointerSource source = {}
   );
   bool pointerAxis(
       float x, float y, std::uint32_t axis, std::uint32_t axisSource, double value, std::int32_t discrete,
       std::int32_t value120, float lines, std::uint32_t axisGestureSerial = 0
   );
   void cancelPointerCapture();
+  void cancelPointerCaptureUnder(const Node& subtree);
 
   // Dispatch keyboard events to the focused area
   void keyEvent(std::uint32_t sym, std::uint32_t utf32, std::uint32_t modifiers, bool pressed, bool preedit = false);
@@ -70,8 +74,18 @@ public:
   InputArea* focusedArea() const noexcept { return m_focusedArea; }
   InputArea* hoveredArea() const noexcept { return m_hoveredArea; }
   bool pointerCaptured() const noexcept { return m_capturedArea != nullptr; }
+  bool pointerCaptured(PointerSource source) const noexcept { return pointerCaptured() && m_captureSource == source; }
+  bool acceptsPointer(PointerSource source) const noexcept {
+    return (!pointerCaptured() || m_captureSource == source) && (!m_touchGesture.pending || source.isTouch());
+  }
 
 private:
+  bool dispatchPointerButton(
+      float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time,
+      PointerSource source, bool deferTouchScroll
+  );
+  void clearHover();
+  void cancelCapturedArea();
   InputArea* findInputAreaAt(float x, float y);
   bool isAttachedToScene(const InputArea* area) const;
   void pruneDetachedAreas();
@@ -88,6 +102,7 @@ private:
     std::uint32_t button = 0;
     std::uint32_t serial = 0;
     std::uint32_t time = 0;
+    InputArea* pressArea = nullptr;
     InputArea* verticalArea = nullptr;
     InputArea* horizontalArea = nullptr;
   };
@@ -102,7 +117,10 @@ private:
   wl_surface* m_textInputKeyboardFocusParentSurface = nullptr;
   InputArea* m_hoveredArea = nullptr;
   InputArea* m_focusedArea = nullptr;
-  InputArea* m_capturedArea = nullptr; // held while any button is pressed
+  InputArea* m_capturedArea = nullptr;
+  PointerSource m_captureSource;
+  std::uint32_t m_captureButton = 0;
+  PointerSource m_hoverSource;
   TouchScrollGesture m_touchGesture;
   // Scroll-gesture owner: set on the first consumed axis frame of a gesture, held until the
   // gesture ends (pointer moved, button pressed, or pause), so content moving under a

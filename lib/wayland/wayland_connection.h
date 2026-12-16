@@ -209,6 +209,12 @@ public:
   bool hasPointerPosition() const noexcept;
   double lastPointerX() const noexcept;
   double lastPointerY() const noexcept;
+  std::uint32_t pointerEnterSerial() const noexcept;
+  // Position and surface of a live pointing source. A release serial can
+  // remain valid after the source has left.
+  PointerEvent currentPointingEvent() const noexcept;
+  bool canUsePointingRelease(const PointerEvent& release) const noexcept;
+  wl_surface* activationInputSurface() const noexcept;
   WaylandSeat::InputSource lastInputSource() const noexcept;
   std::string currentKeyboardLayoutName() const;
   std::vector<std::string> keyboardLayoutNames() const;
@@ -243,6 +249,7 @@ private:
   void bindGlobal(wl_registry* registry, std::uint32_t name, const char* interface, std::uint32_t version);
   void replayGlobals(WaylandExtension& extension);
   void bindTextInputService();
+  void selectSeat(wl_seat* seat, std::uint32_t name);
   void cleanup();
   [[nodiscard]] bool setupDisplay(wl_display* display, std::string& error);
   void logStartupSummary() const;
@@ -252,6 +259,7 @@ private:
   wl_registry* m_registry = nullptr;
   wl_compositor* m_compositor = nullptr;
   wl_seat* m_seat = nullptr;
+  std::uint32_t m_seatName = 0;
   wl_shm* m_shm = nullptr;
   wl_subcompositor* m_subcompositor = nullptr;
   zxdg_output_manager_v1* m_xdgOutputManager = nullptr;

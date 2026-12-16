@@ -565,6 +565,7 @@ WaylandConnection::WaylandConnection(Purpose purpose) : m_purpose(purpose) {
 
 WaylandConnection::~WaylandConnection() {
   m_aliveToken.reset();
+  m_seatHandler.setPointerEventCallback({});
   cleanup();
 }
 
@@ -670,7 +671,10 @@ void WaylandConnection::setPointerEventCallback(WaylandSeat::PointerEventCallbac
   m_pointerEventCallback = std::move(callback);
   m_seatHandler.setPointerEventCallback([this](const PointerEvent& event) {
     const auto it = m_surfaceOutputMap.find(event.surface);
-    if (it != m_surfaceOutputMap.end() && it->second != nullptr) {
+    if (event.type != PointerEvent::Type::Cancel
+        && event.type != PointerEvent::Type::Leave
+        && it != m_surfaceOutputMap.end()
+        && it->second != nullptr) {
       m_lastPointerOutput = it->second;
       m_lastPointerOutputAt = std::chrono::steady_clock::now();
     }
@@ -725,13 +729,11 @@ void WaylandConnection::notifySurfaceOutputLeave(wl_surface* surface, wl_output*
 
 void WaylandConnection::unregisterSurface(wl_surface* surface) {
   if (surface != nullptr) {
-    m_seatHandler.forgetSurface(surface);
     m_surfaceOutputMap.erase(surface);
     m_surfaceOutputs.erase(surface);
-    if (m_lastPointerOutput != nullptr) {
-      // Clear last pointer output only if it was from this surface
-      // (we don't track which surface set it, so just leave it — it's a hint anyway)
-    }
+    // Surface destructors may be running inside an owning container's erase or clear.
+    // The host tears down its scene. Only discard protocol state here.
+    m_seatHandler.forgetSurface(surface, false);
   }
 }
 
@@ -749,6 +751,14 @@ std::uint32_t WaylandConnection::keyboardModifiers() const noexcept { return m_s
 bool WaylandConnection::hasPointerPosition() const noexcept { return m_seatHandler.hasPointerPosition(); }
 double WaylandConnection::lastPointerX() const noexcept { return m_seatHandler.lastPointerX(); }
 double WaylandConnection::lastPointerY() const noexcept { return m_seatHandler.lastPointerY(); }
+std::uint32_t WaylandConnection::pointerEnterSerial() const noexcept { return m_seatHandler.pointerEnterSerial(); }
+PointerEvent WaylandConnection::currentPointingEvent() const noexcept { return m_seatHandler.currentPointingEvent(); }
+bool WaylandConnection::canUsePointingRelease(const PointerEvent& release) const noexcept {
+  return m_seatHandler.canUsePointingRelease(release);
+}
+wl_surface* WaylandConnection::activationInputSurface() const noexcept {
+  return m_seatHandler.activationInputSurface();
+}
 WaylandSeat::InputSource WaylandConnection::lastInputSource() const noexcept { return m_seatHandler.lastInputSource(); }
 std::string WaylandConnection::currentKeyboardLayoutName() const { return m_seatHandler.currentLayoutName(); }
 std::vector<std::string> WaylandConnection::keyboardLayoutNames() const { return m_seatHandler.layoutNames(); }
@@ -838,7 +848,9 @@ std::string WaylandConnection::requestActivationToken(wl_surface* surface) const
   };
 
   xdg_activation_token_v1_add_listener(token, &tokenListener, &tokenData);
-  xdg_activation_token_v1_set_serial(token, m_seatHandler.lastSerial(), m_seatHandler.seat());
+  if (m_seatHandler.seat() != nullptr && m_seatHandler.lastSerial() != 0) {
+    xdg_activation_token_v1_set_serial(token, m_seatHandler.lastSerial(), m_seatHandler.seat());
+  }
   if (surface != nullptr) {
     xdg_activation_token_v1_set_surface(token, surface);
   }
@@ -1014,12 +1026,22 @@ void WaylandConnection::replayGlobals(WaylandExtension& extension) {
   }
 }
 
-void WaylandConnection::handleGlobalRemove(void* data, wl_registry* /*registry*/, std::uint32_t name) {
+void WaylandConnection::handleGlobalRemove(void* data, wl_registry* registry, std::uint32_t name) {
   auto* self = static_cast<WaylandConnection*>(data);
   std::erase_if(self->m_advertisedGlobals, [name](const AdvertisedGlobal& global) { return global.name == name; });
   const std::size_t extensionCount = self->m_extensions.size();
   for (std::size_t i = 0; i < extensionCount; ++i) {
     self->m_extensions[i].second->onGlobalRemove(name);
+  }
+  if (self->m_seat != nullptr && self->m_seatName == name) {
+    const auto seats = self->m_advertisedGlobals | std::views::reverse;
+    const auto replacement = std::ranges::find(seats, wl_seat_interface.name, &AdvertisedGlobal::interface);
+    if (replacement != seats.end()) {
+      self->bindGlobal(registry, replacement->name, replacement->interface.c_str(), replacement->version);
+    } else {
+      self->selectSeat(nullptr, 0);
+    }
+    return;
   }
 
   auto it = std::ranges::find_if(self->m_outputs, [name](const WaylandOutput& output) { return output.name == name; });
@@ -1032,6 +1054,31 @@ void WaylandConnection::handleGlobalRemove(void* data, wl_registry* /*registry*/
   // in a consistent state — never observed or mutated mid-removal.
   WaylandOutput output = std::move(*it);
   self->m_outputs.erase(it);
+
+  if (self->m_lastPointerOutput == output.output) {
+    self->m_lastPointerOutput = nullptr;
+    self->m_lastPointerOutputAt = {};
+  }
+  std::vector<wl_surface*> removedSurfaces;
+  std::erase_if(self->m_surfaceOutputMap, [&](const auto& entry) {
+    if (entry.second != output.output) {
+      return false;
+    }
+    removedSurfaces.push_back(entry.first);
+    return true;
+  });
+  for (auto& [surface, outputs] : self->m_surfaceOutputs) {
+    std::erase(outputs, output.output);
+    if (!outputs.empty() && !self->m_surfaceOutputMap.contains(surface)) {
+      self->m_surfaceOutputMap.emplace(surface, outputs.back());
+    }
+  }
+  // Cancel while the affected surfaces and their scene dispatchers are still alive.
+  for (auto* surface : removedSurfaces) {
+    if (!self->m_surfaceOutputMap.contains(surface)) {
+      self->m_seatHandler.forgetSurface(surface);
+    }
+  }
 
   if (self->m_outputRemovedCallback && output.output != nullptr) {
     self->m_outputRemovedCallback(output.output);
@@ -1070,9 +1117,7 @@ void WaylandConnection::bindGlobal(
 
   if (interfaceName == wl_seat_interface.name) {
     const auto bindVersion = std::min(version, kSeatVersion);
-    m_seat = static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, bindVersion));
-    m_seatHandler.bind(m_seat);
-    bindTextInputService();
+    selectSeat(static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, bindVersion)), name);
     return;
   }
 
@@ -1179,6 +1224,27 @@ void WaylandConnection::bindGlobal(
   }
 }
 
+void WaylandConnection::selectSeat(wl_seat* seat, std::uint32_t name) {
+  auto* previous = std::exchange(m_seat, seat);
+  m_seatName = name;
+  if (previous != nullptr) {
+    if (m_textInputService != nullptr) {
+      m_textInputService->cleanup();
+    }
+    m_lastPointerOutput = nullptr;
+    m_lastPointerOutputAt = {};
+  }
+  m_seatHandler.bind(seat);
+  if (previous != nullptr) {
+    if (wl_seat_get_version(previous) >= WL_SEAT_RELEASE_SINCE_VERSION) {
+      wl_seat_release(previous);
+    } else {
+      wl_seat_destroy(previous);
+    }
+  }
+  bindTextInputService();
+}
+
 void WaylandConnection::bindTextInputService() {
   if (m_textInputService == nullptr) {
     return;
@@ -1217,6 +1283,8 @@ void WaylandConnection::cleanup() {
   }
 
   m_seatHandler.cleanup();
+  m_seatHandler.setTabletManager(nullptr);
+  m_seatHandler.setCursorShapeManager(nullptr);
 
   if (m_tabletManager != nullptr) {
     zwp_tablet_manager_v2_destroy(m_tabletManager);
@@ -1251,6 +1319,7 @@ void WaylandConnection::cleanup() {
   if (m_seat != nullptr) {
     wl_seat_destroy(m_seat);
     m_seat = nullptr;
+    m_seatName = 0;
   }
 
   if (m_shm != nullptr) {

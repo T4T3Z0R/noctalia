@@ -352,7 +352,8 @@ bool AppProvider::activate(const LauncherResult& result) {
       }
 
       if (launchOutput == nullptr) {
-        if (wl_surface* pointerSurface = m_platform->lastPointerSurface(); pointerSurface != nullptr) {
+        if (wl_surface* pointerSurface = m_platform->wayland().currentPointingEvent().surface;
+            pointerSurface != nullptr) {
           launchOutput = m_platform->outputForSurface(pointerSurface);
         }
       }

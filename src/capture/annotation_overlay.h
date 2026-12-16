@@ -176,6 +176,7 @@ namespace capture {
     void onCanvasPress(Instance& instance, double x, double y, bool pressed);
     void onCanvasMotion(Instance& instance, double x, double y);
     void finishGesture();
+    void cancelGesture(bool updateVisuals = true);
     void commitTextEdit();
     void cancelTextEdit();
     void commitPendingText();
@@ -235,6 +236,7 @@ namespace capture {
     bool m_moved = false;
     bool m_cropDragging = false;
     AnnotationPoint m_cropStart{};
+    std::optional<AnnotationRect> m_cropBeforeDrag;
 
     // Ctrl+drag pans the view transform, anchored at the press in surface coordinates.
     Instance* m_panInstance = nullptr;

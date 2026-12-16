@@ -1285,8 +1285,9 @@ void NotificationsTab::invokeNotificationAction(uint32_t id, const std::string& 
   if (m_notifications == nullptr || actionKey.empty() || !m_notifications->hasPendingDBusClose(id)) {
     return;
   }
-  const std::string activationToken =
-      m_platform != nullptr ? m_platform->requestActivationToken(m_platform->lastPointerSurface()) : std::string{};
+  const std::string activationToken = m_platform != nullptr
+      ? m_platform->requestActivationToken(m_platform->wayland().activationInputSurface())
+      : std::string{};
   if (!m_notifications->invokeAction(id, actionKey, activationToken, true)) {
     kLog.warn("notification history: failed to invoke action '{}' for #{}", actionKey, id);
     return;

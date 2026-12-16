@@ -468,27 +468,41 @@ bool Dock::onPointerEvent(const PointerEvent& event) {
     }
   }
 
+  const auto resolveTarget = [&] {
+    if (event.surface == nullptr) {
+      return event.source.isMouse() ? m_hoveredInstance : nullptr;
+    }
+    const auto it = m_surfaceMap.find(event.surface);
+    return it != m_surfaceMap.end() ? it->second : nullptr;
+  };
+  auto* target = resolveTarget();
+  if (target == nullptr) {
+    return false;
+  }
+  const auto x = static_cast<float>(event.sx);
+  const auto y = static_cast<float>(event.sy);
+
   switch (event.type) {
   case PointerEvent::Type::Enter: {
-    auto it = m_surfaceMap.find(event.surface);
-    if (it == m_surfaceMap.end()) {
-      break;
+    auto* const entered = target;
+    if (event.source.isMouse()) {
+      m_hoveredInstance = entered;
+      entered->pointerInside = true;
     }
-    m_hoveredInstance = it->second;
-    shell::dock::DockInstance* const entered = m_hoveredInstance;
-    entered->pointerInside = true;
-    entered->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
-    // pointerEnter can re-enter the Wayland event loop (tooltip popup creation),
-    // which may clear or change m_hoveredInstance before we dereference it.
-    if (m_hoveredInstance != entered) {
-      break;
+    entered->inputDispatcher.pointerEnter(x, y, event.serial, event.source);
+    // Hover callbacks may dispatch Wayland events and retire the instance.
+    if (resolveTarget() != entered) {
+      return false;
     }
-    updateHoverZoomPointer(*m_hoveredInstance, static_cast<float>(event.sx), static_cast<float>(event.sy));
+    if (event.source.isMouse()) {
+      updateHoverZoomPointer(*entered, x, y);
+    }
     // Auto-hide: reveal once the pointer has dwelled on the edge trigger strip.
-    if (dockPointerHideAllowed(m_hoveredInstance->config, *m_hoveredInstance)
-        && m_hoveredInstance->sceneRoot != nullptr) {
+    if (dockPointerHideAllowed(entered->config, *entered) && entered->sceneRoot != nullptr) {
       const auto revealDelay = std::chrono::milliseconds{entered->config.autoHideRevealDelayMs};
-      if (revealDelay.count() <= 0 || (entered->hideOpacity >= 0.999F && entered->hideAnimId == 0)) {
+      if (!event.source.isMouse()
+          || revealDelay.count() <= 0
+          || (entered->hideOpacity >= 0.999F && entered->hideAnimId == 0)) {
         shell::dock::revealAutoHideDock(*entered);
       } else {
         entered->revealTimer.start(revealDelay, [entered] {
@@ -500,95 +514,47 @@ bool Dock::onPointerEvent(const PointerEvent& event) {
     }
     break;
   }
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave: {
-    if (m_hoveredInstance != nullptr) {
-      m_hoveredInstance->revealTimer.stop();
-      if (m_hoveredInstance->drag.active || m_hoveredInstance->drag.armed) {
-        endDrag(*m_hoveredInstance, false);
+    target->inputDispatcher.pointerLeave(event.source);
+    if (event.source.isMouse() && resolveTarget() == target) {
+      target->revealTimer.stop();
+      clearHoverZoomPointer(*target);
+      target->pointerInside = false;
+      if (dockPointerHideAllowed(target->config, *target) && m_popupOwnerInstance == nullptr) {
+        shell::dock::startHideFadeOut(*target);
       }
-      clearHoverZoomPointer(*m_hoveredInstance);
-      m_hoveredInstance->pointerInside = false;
-      m_hoveredInstance->inputDispatcher.pointerLeave();
-
-      if (dockPointerHideAllowed(m_hoveredInstance->config, *m_hoveredInstance) && m_popupOwnerInstance == nullptr) {
-        shell::dock::startHideFadeOut(*m_hoveredInstance);
+      if (m_hoveredInstance == target) {
+        m_hoveredInstance = nullptr;
       }
-      m_hoveredInstance = nullptr;
     }
     break;
   }
-  case PointerEvent::Type::Motion: {
-    if (m_hoveredInstance == nullptr) {
-      break;
+  case PointerEvent::Type::Motion:
+    target->inputDispatcher.pointerMotion(x, y, 0, event.source);
+    if (event.source.isMouse() && resolveTarget() == target) {
+      updateHoverZoomPointer(*target, x, y);
     }
-    shell::dock::DockInstance* const hovered = m_hoveredInstance;
-    hovered->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
-    // pointerMotion can re-enter the Wayland event loop (tooltip popup creation),
-    // which may clear or change m_hoveredInstance before we dereference it.
-    if (m_hoveredInstance != hovered) {
-      break;
-    }
-    updateHoverZoomPointer(*m_hoveredInstance, static_cast<float>(event.sx), static_cast<float>(event.sy));
     break;
-  }
-  case PointerEvent::Type::Button: {
-    auto it = m_surfaceMap.find(event.surface);
-    if (it != m_surfaceMap.end()) {
-      shell::dock::DockInstance* targetInstance = it->second;
-      if (m_hoveredInstance != targetInstance) {
-        if (m_hoveredInstance != nullptr) {
-          clearHoverZoomPointer(*m_hoveredInstance);
-          m_hoveredInstance->pointerInside = false;
-          m_hoveredInstance->inputDispatcher.pointerLeave();
-        }
-        m_hoveredInstance = targetInstance;
-        m_hoveredInstance->pointerInside = true;
-        m_hoveredInstance->inputDispatcher.pointerEnter(
-            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial
-        );
-      } else {
-        m_hoveredInstance->inputDispatcher.pointerMotion(
-            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial
-        );
-      }
-      // pointerEnter/pointerMotion can re-enter the Wayland event loop (tooltip
-      // popup creation), which may clear m_hoveredInstance before we use it.
-      if (m_hoveredInstance != nullptr) {
-        updateHoverZoomPointer(*m_hoveredInstance, static_cast<float>(event.sx), static_cast<float>(event.sy));
-      }
-    }
-
-    if (m_hoveredInstance == nullptr) {
-      break;
-    }
-    const bool pressed = event.pressed;
-    m_hoveredInstance->inputDispatcher.pointerButton(
-        static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-        event.touch
+  case PointerEvent::Type::Button:
+    target->inputDispatcher.pointerButton(x, y, event.button, event.pressed, event.serial, event.time, event.source);
+    break;
+  case PointerEvent::Type::Axis:
+    target->inputDispatcher.pointerAxis(
+        x, y, event.axis, event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120, event.axisLines,
+        event.axisGestureSerial
     );
     break;
   }
-  case PointerEvent::Type::Axis:
-    if (m_hoveredInstance != nullptr) {
-      m_hoveredInstance->inputDispatcher.pointerAxis(
-          static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
-          event.axisDiscrete, event.axisValue120, event.axisLines, event.axisGestureSerial
-      );
-    }
-    break;
-  }
 
-  if (m_hoveredInstance != nullptr
-      && m_hoveredInstance->sceneRoot != nullptr
-      && (m_hoveredInstance->sceneRoot->paintDirty() || m_hoveredInstance->sceneRoot->layoutDirty())) {
-    if (m_hoveredInstance->sceneRoot->layoutDirty()) {
-      m_hoveredInstance->surface->requestLayout();
-    } else {
-      m_hoveredInstance->surface->requestRedraw();
+  if (auto* redraw = resolveTarget(); redraw != nullptr && redraw->sceneRoot != nullptr) {
+    if (redraw->sceneRoot->layoutDirty()) {
+      redraw->surface->requestLayout();
+    } else if (redraw->sceneRoot->paintDirty()) {
+      redraw->surface->requestRedraw();
     }
   }
-
-  return m_hoveredInstance != nullptr;
+  return true;
 }
 
 // ── Private: instance management ─────────────────────────────────────────────
@@ -706,7 +672,7 @@ void Dock::reevaluateSmartAutoHide() {
       instance->pointerInside = true;
       instance->inputDispatcher.pointerEnter(
           static_cast<float>(m_platform->lastPointerX()), static_cast<float>(m_platform->lastPointerY()),
-          m_platform->lastInputSerial()
+          m_platform->wayland().pointerEnterSerial()
       );
       m_hoveredInstance = instance;
     }
@@ -888,9 +854,10 @@ void Dock::rebuildItems(shell::dock::DockInstance& instance) {
               [](shell::dock::DockInstance& inst) {
                 PanelManager::instance().togglePanel("launcher", PanelOpenRequest{.output = inst.output});
               },
-          .openItemMenu = [this](
-                              shell::dock::DockInstance& inst, const shell::dock::DockItemAction& action
-                          ) { openItemMenu(inst, action); },
+          .openItemMenu =
+              [this](shell::dock::DockInstance& inst, const shell::dock::DockItemAction& action, std::uint32_t serial) {
+                openItemMenu(inst, action, serial);
+              },
           .beginDrag = [this](
                            shell::dock::DockInstance& inst, std::size_t index, float mainPos
                        ) { beginDrag(inst, index, mainPos); },
@@ -1055,7 +1022,7 @@ void Dock::closeItemMenu() {
   if (owner->pointerInside) {
     const auto sx = static_cast<float>(m_platform->lastPointerX());
     const auto sy = static_cast<float>(m_platform->lastPointerY());
-    owner->inputDispatcher.pointerEnter(sx, sy, m_platform->lastInputSerial());
+    owner->inputDispatcher.pointerEnter(sx, sy, m_platform->wayland().pointerEnterSerial());
     m_hoveredInstance = owner;
     updateHoverZoomPointer(*owner, sx, sy);
   } else {
@@ -1167,7 +1134,9 @@ void Dock::activateOrLaunchItem(shell::dock::DockInstance& instance, const shell
   }
 }
 
-void Dock::openItemMenu(shell::dock::DockInstance& instance, const shell::dock::DockItemAction& action) {
+void Dock::openItemMenu(
+    shell::dock::DockInstance& instance, const shell::dock::DockItemAction& action, std::uint32_t pressSerial
+) {
   assertDockInitialized(m_platform, m_config, m_renderContext);
 
   closeItemMenu();
@@ -1176,6 +1145,11 @@ void Dock::openItemMenu(shell::dock::DockInstance& instance, const shell::dock::
     return;
   }
 
+  const auto pointing = m_platform->wayland().currentPointingEvent();
+  if (instance.surface == nullptr || pointing.surface != instance.surface->wlSurface()) {
+    return;
+  }
+  auto* layerSurface = m_platform->layerSurfaceFor(pointing.surface);
   m_popupOwnerInstance = &instance;
 
   auto windows = shell::dock::windowsForDockItem(
@@ -1246,11 +1220,9 @@ void Dock::openItemMenu(shell::dock::DockInstance& instance, const shell::dock::
       .closeMenu = [this] { closeItemMenu(); },
   };
 
-  auto* layerSurface =
-      instance.surface != nullptr ? m_platform->layerSurfaceFor(instance.surface->wlSurface()) : nullptr;
   m_itemMenu = shell::dock::createItemMenu(
       *m_platform, *m_config, *m_renderContext, layerSurface, instance.output, instance.config, action.entry, windows,
-      callbacks
+      pointing, pressSerial, callbacks
   );
   if (m_itemMenu == nullptr) {
     m_popupOwnerInstance = nullptr;

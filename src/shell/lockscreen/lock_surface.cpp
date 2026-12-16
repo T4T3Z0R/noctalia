@@ -571,6 +571,9 @@ LockSurface::LockSurface(WaylandConnection& connection, ConfigService* config) :
           .variant = ButtonVariant::Secondary,
           .visible = false,
           .onClick = [this] {
+            if (!canUseOsk()) {
+              return;
+            }
             m_osk->visible() ? m_osk->hide() : m_osk->show();
             focusPasswordField();
             requestLayout();
@@ -665,7 +668,7 @@ LockSurface::LockSurface(WaylandConnection& connection, ConfigService* config) :
   }
 
   m_inputDispatcher.setSceneRoot(&m_root);
-  m_osk = std::make_unique<LockscreenKeyboard>(m_root);
+  m_osk = std::make_unique<LockscreenKeyboard>(m_root, m_inputDispatcher);
   m_osk->setActionCallback([this](LockscreenKeyboardAction action) { handleOskAction(action); });
   m_inputDispatcher.setCursorShapeCallback([this](std::uint32_t serial, std::uint32_t shape) {
     m_connection.setCursorShape(serial, shape);
@@ -683,6 +686,7 @@ LockSurface::~LockSurface() {
   invalidateSleepFrame();
   m_aliveGuard.reset();
   releaseCaptureTextures();
+  m_inputDispatcher.setSceneRoot(nullptr);
   m_connection.unregisterSurface(m_surface);
   if (m_lockSurface != nullptr) {
     // If get_lock_surface raced with the output disappearing server-side, some
@@ -764,6 +768,8 @@ bool LockSurface::initialize(ext_session_lock_v1* lock, wl_output* output, std::
 
 void LockSurface::syncOutputScale(std::int32_t bufferScale, std::uint32_t configuredScaleNumerator) {
   updateOutputScale(bufferScale, configuredScaleNumerator);
+  // Output metadata can change which login box matches this surface.
+  syncOskAvailability();
 }
 
 void LockSurface::setLockedState(bool locked) {
@@ -771,7 +777,7 @@ void LockSurface::setLockedState(bool locked) {
     return;
   }
   m_locked = locked;
-  m_osk->reset();
+  syncOskAvailability();
   if (m_locked) {
     // Never carry a revealed password across lock cycles.
     if (m_passwordField != nullptr) {
@@ -812,7 +818,10 @@ void LockSurface::setPromptState(
   m_password = std::move(password);
   m_status = std::move(status);
   m_error = error;
-  m_authenticating = authenticating;
+  if (m_authenticating != authenticating) {
+    m_authenticating = authenticating;
+    syncOskAvailability();
+  }
   requestUpdate();
 }
 
@@ -932,6 +941,8 @@ void LockSurface::startEnterTransition() {
 }
 
 void LockSurface::startExitTransition() {
+  m_osk->reset();
+  m_inputDispatcher.cancelPointerCaptureUnder(*m_oskButton);
   invalidateSleepFrame();
   m_enterTransitionRequested = false;
   if (m_transitionPhase == TransitionPhase::ExitComplete
@@ -1036,8 +1047,8 @@ void LockSurface::setBlackout(bool blackout) {
   }
   invalidateSleepFrame();
   m_blackout = blackout;
+  syncOskAvailability();
   if (m_blackout) {
-    m_osk->reset();
     m_inputDispatcher.setFocus(nullptr);
     cancelTransitionAnimation();
     m_transitionPhase = TransitionPhase::Disabled;
@@ -1073,28 +1084,36 @@ void LockSurface::clearPasswordSelection() {
 }
 
 void LockSurface::onPointerEvent(const PointerEvent& event) {
-  if (m_blackout) {
+  if (m_blackout && event.type != PointerEvent::Type::Cancel) {
     return;
   }
 
   switch (event.type) {
   case PointerEvent::Type::Enter:
-    m_inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    m_inputDispatcher.pointerEnter(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    m_inputDispatcher.pointerLeave();
+    m_inputDispatcher.pointerLeave(event.source);
     break;
   case PointerEvent::Type::Motion:
-    m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    m_inputDispatcher.pointerMotion(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     break;
   case PointerEvent::Type::Button: {
     const bool pressed = event.pressed;
+    if (pressed && !m_inputDispatcher.acceptsPointer(event.source)) {
+      break;
+    }
     const auto x = static_cast<float>(event.sx);
     const auto y = static_cast<float>(event.sy);
     if (m_locked && pressed && passwordFieldContainsPoint(x, y)) {
       focusPasswordField();
     }
-    m_inputDispatcher.pointerButton(x, y, event.button, pressed, event.serial, event.time, event.touch);
+    m_inputDispatcher.pointerButton(x, y, event.button, pressed, event.serial, event.time, event.source);
     if (m_locked && pressed && passwordFieldContainsPoint(x, y)) {
       focusPasswordField();
       requestRedraw();
@@ -1122,6 +1141,8 @@ void LockSurface::onThemeChanged() {
   m_captureDirty = true;
   requestLayout();
 }
+
+void LockSurface::onConfigChanged() { syncOskAvailability(); }
 
 void LockSurface::onKeyboardEvent(const KeyboardEvent& event) {
   if (m_blackout) {
@@ -1223,6 +1244,10 @@ void LockSurface::layoutCoverOnly(std::uint32_t width, std::uint32_t height) {
   m_widgetLayer->setVisible(false);
   m_loginPanel->setVisible(false);
   m_authPanel->setVisible(false);
+  m_inputDispatcher.cancelPointerCaptureUnder(*m_oskButton);
+  if (m_osk->visible()) {
+    m_osk->reset();
+  }
   layoutTransitionCover();
   syncTransitionCover();
 }
@@ -1327,16 +1352,11 @@ void LockSurface::prepareFrame(bool needsUpdate, bool needsLayout) {
 
   if (needsUpdate || needsLayout) {
     UiPhaseScope layoutPhase(UiPhase::Layout);
-    layoutScene(width(), height());
+    layoutScene(renderer, width(), height());
   }
 }
 
-void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
-  if (renderContext() == nullptr) {
-    return;
-  }
-  Renderer& renderer = renderTarget().renderer();
-
+void LockSurface::layoutScene(Renderer& renderer, std::uint32_t width, std::uint32_t height) {
   const auto sw = static_cast<float>(width);
   const auto sh = static_cast<float>(height);
 
@@ -1388,9 +1408,6 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
   m_widgetLayer->setVisible(true);
   const bool loginVisible = isLoginBoxEnabled();
   const lockscreen_login_box::LoginBoxStyle loginStyle = resolveLoginStyle();
-  if (m_osk->visible() && (!loginVisible || !loginStyle.showOskButton)) {
-    m_osk->reset();
-  }
   m_loginPanel->setVisible(loginVisible);
   m_loginContentRow->setVisible(loginVisible);
   m_passwordField->setVisible(loginVisible);
@@ -1404,14 +1421,44 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
   }
   m_loginButton->setVisible(loginVisible && loginStyle.showLoginButton);
 
-  const bool regular = loginVisible && loginStyle.layout == lockscreen_login_box::LayoutMode::Regular;
+  const bool oskOpen = m_osk->visible();
+  const bool showOskButton = loginVisible && loginStyle.showOskButton;
+  bool regular = loginVisible && loginStyle.layout == lockscreen_login_box::LayoutMode::Regular;
   ensureLayoutChipInPasswordRow();
   if (regular && loginStyle.showSessionButtons) {
     rebuildSessionButtons();
   }
-  const bool showSession = regular && loginStyle.showSessionButtons && !m_sessionButtons.empty();
+  bool showSession = regular && loginStyle.showSessionButtons && !m_sessionButtons.empty();
   const bool showInfoConfigured = regular && lockscreen_login_box::styleShowsInfoExtras(loginStyle);
   float panelHeight = lockscreen_login_box::defaultPanelHeight(loginStyle.layout, showSession, showInfoConfigured);
+  const bool mediaReady = m_mpris != nullptr && m_mpris->activePlayer().has_value();
+  const bool weatherReady = m_weather != nullptr && m_weather->enabled() && m_weather->hasData();
+  auto extras = lockscreen_login_box::resolveInfoExtrasVisibility(regular, loginStyle, mediaReady, weatherReady);
+  const auto rows =
+      lockscreen_login_box::regularRowHeights(panelHeight, showSession, extras.showMedia || extras.showWeather);
+
+  // The session-lock configure dimensions are logical, including on rotated and scaled outputs.
+  // Reserve the password row and status before assigning the remaining space to the keyboard.
+  const float preferredKeyboardHeight = std::clamp(sh * 0.38F, 304.0F, 360.0F);
+  const float regularStatusHeight =
+      (2.0F * Style::spaceMd + Style::fontSizeCaption + 1.0F) * (regular ? rows.scale : 1.0F);
+  const float regularLoginHeight = panelHeight + regularStatusHeight + 2.0F * Style::spaceSm + Style::spaceLg;
+  const bool compactOskLogin =
+      showOskButton && (sw < 420.0F || regularLoginHeight + (oskOpen ? preferredKeyboardHeight : 0.0F) > sh);
+  if (compactOskLogin) {
+    regular = false;
+    showSession = false;
+    extras = {};
+    panelHeight = Style::controlHeight + 2.0F * Style::spaceSm;
+  }
+
+  const float panelMargin = compactOskLogin ? Style::spaceSm : Style::spaceLg;
+  const float contentScale = regular ? rows.scale : 1.0F;
+  const float captionSize = Style::fontSizeCaption * contentScale;
+  const float authFontSize = captionSize + (regular ? contentScale : 1.0F);
+  const float authPadV = (compactOskLogin ? Style::spaceXs : Style::spaceMd) * contentScale;
+  const float authHeight = authFontSize + 2.0F * authPadV;
+  const float authGap = Style::spaceSm;
   float panelWidth = lockscreen_login_box::defaultPanelWidth(sw, loginStyle.layout);
   float panelX = std::round((sw - panelWidth) * 0.5F);
   float panelY = std::max(Style::spaceLg, sh - panelHeight - 84.0F);
@@ -1420,21 +1467,24 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
             m_config->config().lockscreenWidgets.widgets, m_connection.outputs(), m_outputKey
         );
         loginBox != nullptr) {
-      float cx = loginBox->cx;
-      float cy = loginBox->cy;
-      // Fit height to visible chrome so disabling media/weather/sessions does not leave empty panel space.
-      panelHeight = lockscreen_login_box::defaultPanelHeight(loginStyle.layout, showSession, showInfoConfigured);
       panelWidth = lockscreen_login_box::resolvePanelWidth(sw, loginBox->boxWidth, loginStyle.layout);
-      panelX = cx - panelWidth * 0.5F;
-      panelY = cy - panelHeight * 0.5F;
+      if (showOskButton) {
+        panelWidth = std::min(panelWidth, sw - 2.0F * panelMargin);
+      }
+      panelX = loginBox->cx - panelWidth * 0.5F;
+      panelY = loginBox->cy - panelHeight * 0.5F;
     }
   }
 
-  panelX = util::clampOrdered(panelX, Style::spaceLg, sw - panelWidth - Style::spaceLg);
-  panelY = util::clampOrdered(panelY, Style::spaceLg, sh - panelHeight - Style::spaceLg);
-  if (m_osk->visible()) {
-    panelY = std::min(panelY, std::max(Style::spaceLg, sh * 0.58F - panelHeight));
-    m_osk->arrange(renderer, sw, sh);
+  panelX = util::clampOrdered(panelX, panelMargin, sw - panelWidth - panelMargin);
+  panelY = util::clampOrdered(panelY, panelMargin, sh - panelHeight - panelMargin);
+  if (oskOpen) {
+    const float minPanelY = panelMargin + authHeight + authGap;
+    const float keyboardHeight =
+        std::min(preferredKeyboardHeight, std::max(0.0F, sh - minPanelY - panelHeight - Style::spaceSm));
+    const float keyboardTop = sh - keyboardHeight;
+    panelY = util::clampOrdered(panelY, minPanelY, keyboardTop - panelHeight - Style::spaceSm);
+    m_osk->arrange(renderer, LayoutRect{0.0F, keyboardTop, sw, keyboardHeight});
   }
 
   m_root.setSize(sw, sh);
@@ -1479,13 +1529,12 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
   m_loginPanel->setSoftness(1.0F);
   m_loginPanel->setClipChildren(true);
 
-  const float contentWidth = std::max(0.0F, panelWidth - 2.0F * Style::spaceLg);
+  m_loginPanel->setPadding(panelMargin);
+  const float contentWidth = std::max(0.0F, panelWidth - 2.0F * panelMargin);
+  m_loginContentRow->setGap(compactOskLogin ? Style::spaceXs : Style::spaceSm);
 
   m_loginPanel->setJustify(regular ? FlexJustify::Start : FlexJustify::Center);
 
-  const bool mediaReady = m_mpris != nullptr && m_mpris->activePlayer().has_value();
-  const bool weatherReady = m_weather != nullptr && m_weather->enabled() && m_weather->hasData();
-  const auto extras = lockscreen_login_box::resolveInfoExtrasVisibility(regular, loginStyle, mediaReady, weatherReady);
   const bool showMedia = extras.showMedia;
   const bool showWeather = extras.showWeather;
   const bool showInfoExtras = showMedia || showWeather;
@@ -1499,12 +1548,7 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
   const bool showLayoutChip =
       loginVisible && loginStyle.showKeyboardLayout && m_layoutChip != nullptr && m_layoutChip->visible();
 
-  const lockscreen_login_box::RegularRowHeights rows = regular
-      ? lockscreen_login_box::regularRowHeights(panelHeight, showSession, showInfoExtras)
-      : lockscreen_login_box::RegularRowHeights{};
-  const float contentScale = regular ? rows.scale : 1.0F;
   m_regularContentScale = contentScale;
-  const float captionSize = Style::fontSizeCaption * contentScale;
   const float bodySize = Style::fontSizeBody * contentScale;
   const float mediaArtSize = kMediaArtSize * contentScale;
   const float weatherGlyphSize = kWeatherGlyphSize * contentScale;
@@ -1675,7 +1719,9 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
 
   if (showLayoutChip) {
     m_layoutChip->setStyleRadius(loginStyle.inputRadius);
-    m_layoutChip->setMaxWidth(kLayoutChipMaxWidth);
+    m_layoutChip->setMaxWidth(
+        compactOskLogin ? std::min(kLayoutChipMaxWidth, contentWidth * 0.23F) : kLayoutChipMaxWidth
+    );
     m_layoutChip->setFontSize(captionSize);
     m_layoutChip->setGlyphSize(captionSize);
     m_layoutChip->setMinHeight(controlHeight);
@@ -1695,7 +1741,6 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
     m_loginButton->setSize(controlHeight, controlHeight);
     m_loginButton->setGlyphSize(sessionGlyphSize);
   }
-  const bool showOskButton = loginVisible && loginStyle.showOskButton;
   m_oskButton->setVisible(showOskButton);
   if (showOskButton) {
     m_oskButton->setSize(controlHeight, controlHeight);
@@ -1721,14 +1766,12 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
     if (showAuth) {
       m_authLabel->setText(authText);
       m_authLabel->setColor(colorSpecFromRole(statusError ? ColorRole::Error : ColorRole::OnSurfaceVariant));
-      const float authFontSize = captionSize + (regular ? contentScale : 1.0F);
       m_authLabel->setFontSize(authFontSize);
       m_authLabel->setEllipsize(TextEllipsize::End);
 
-      const float authPadV = Style::spaceMd * (regular ? contentScale : 1.0F);
       const float authPadH = Style::spaceMd * (regular ? contentScale : 1.0F);
       const float authW = panelWidth;
-      const float authH = authPadV * 2.0F + authFontSize;
+      const float authH = authHeight;
       const float labelMaxW = std::max(0.0F, authW - authPadH * 2.0F);
 
       m_authPanel->setPadding(authPadV, authPadH);
@@ -1742,11 +1785,10 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
       m_authPanel->setMaxHeight(authH);
       m_authLabel->setMaxWidth(labelMaxW);
 
-      const float authGap = Style::spaceSm;
       const float authX = panelX;
       const float authYAbove = panelY - authGap - authH;
       const float authYBelow = panelY + panelHeight + authGap;
-      const float authY = (authYAbove >= Style::spaceLg) ? authYAbove : authYBelow;
+      const float authY = (oskOpen || authYAbove >= Style::spaceLg) ? authYAbove : authYBelow;
       m_authPanel->arrange(renderer, LayoutRect{authX, authY, authW, authH});
     }
   }
@@ -1754,11 +1796,43 @@ void LockSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
   syncTransitionCover();
 }
 
+bool LockSurface::oskConfigured() const { return isLoginBoxEnabled() && resolveLoginStyle().showOskButton; }
+
+bool LockSurface::canUseOsk() const {
+  return m_locked
+      && !m_blackout
+      && !m_authenticating
+      && transitionInputReady()
+      && oskConfigured()
+      && m_loginPanel->visible()
+      && m_loginContentRow->visible()
+      && m_passwordField->visible()
+      && m_passwordField->enabled()
+      && m_passwordField->inputArea()->visible()
+      && m_passwordField->inputArea()->enabled();
+}
+
+void LockSurface::syncOskAvailability() {
+  const bool configured = m_locked && !m_blackout && oskConfigured();
+  const bool enabled = configured && !m_authenticating;
+  if (!configured) {
+    m_osk->reset();
+  }
+  if (!enabled) {
+    m_inputDispatcher.cancelPointerCaptureUnder(*m_oskButton);
+  }
+  m_osk->setEnabled(enabled);
+  m_oskButton->setEnabled(enabled);
+}
+
 void LockSurface::handleOskAction(LockscreenKeyboardAction action) {
-  if (!m_locked || m_blackout || m_authenticating) {
+  if (!m_osk->acceptsActions() || !canUseOsk()) {
     return;
   }
   focusPasswordField();
+  if (m_inputDispatcher.focusedArea() != m_passwordField->inputArea()) {
+    return;
+  }
   switch (action.type) {
   case LockscreenKeyboardActionType::Character: {
     const auto character = static_cast<std::uint32_t>(action.character);

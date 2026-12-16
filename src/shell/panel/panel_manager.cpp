@@ -1822,13 +1822,15 @@ void PanelManager::togglePanel(const std::string& panelId) {
 }
 
 bool PanelManager::onPointerEvent(const PointerEvent& event) {
+  const bool onPanel = event.targets(m_wlSurface, m_pointerInside);
+  const bool cancel = event.type == PointerEvent::Type::Cancel;
   const bool ignorePointer = (m_activePanel != nullptr && m_activePanel->ignorePointerEvent());
 
   // A context menu may belong to a persistent plugin panel, for which the
   // ordinary single-panel host is closed. Route the grabbing popup first.
   if (m_activePopup != nullptr) {
     const bool onPopup = (event.surface != nullptr && event.surface == m_activePopup->wlSurface());
-    if (ignorePointer && onPopup) {
+    if (ignorePointer && onPopup && !cancel) {
       return true;
     }
     if (m_activePopup->onPointerEvent(event)) {
@@ -1844,13 +1846,13 @@ bool PanelManager::onPointerEvent(const PointerEvent& event) {
   if (m_persistentHost.onPointerEvent(event)) {
     return true;
   }
-  if (!isOpen() || m_inTransition) {
+  if (!isOpen() || (m_inTransition && !cancel)) {
     return false;
   }
 
   if (m_selectPopup != nullptr && m_selectPopup->isSelectDropdownOpen()) {
     const bool onSelect = (event.surface != nullptr && event.surface == m_selectPopup->wlSurface());
-    if (ignorePointer && onSelect) {
+    if (ignorePointer && onSelect && !cancel) {
       return true;
     }
     if (m_selectPopup->onPointerEvent(event)) {
@@ -1862,12 +1864,16 @@ bool PanelManager::onPointerEvent(const PointerEvent& event) {
     }
   }
 
-  if (m_attachedPopupCount > 0) {
+  if (m_attachedPopupCount > 0 && !cancel) {
     if (event.surface == m_wlSurface) {
       if (event.type == PointerEvent::Type::Enter) {
-        m_pointerInside = true;
+        if (event.source.isMouse()) {
+          m_pointerInside = true;
+        }
       } else if (event.type == PointerEvent::Type::Leave) {
-        m_pointerInside = false;
+        if (event.source.isMouse()) {
+          m_pointerInside = false;
+        }
       }
     }
     return false;
@@ -1876,45 +1882,52 @@ bool PanelManager::onPointerEvent(const PointerEvent& event) {
   switch (event.type) {
   case PointerEvent::Type::Enter: {
     if (event.surface == m_wlSurface) {
-      m_pointerInside = true;
+      if (event.source.isMouse()) {
+        m_pointerInside = true;
+      }
       if (!ignorePointer) {
-        m_inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        m_inputDispatcher.pointerEnter(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
       }
     }
     break;
   }
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave: {
     if (event.surface == m_wlSurface) {
-      m_pointerInside = false;
-      if (!ignorePointer) {
-        m_inputDispatcher.pointerLeave();
+      if (event.source.isMouse()) {
+        m_pointerInside = false;
       }
+      m_inputDispatcher.pointerLeave(event.source);
     }
     break;
   }
   case PointerEvent::Type::Motion: {
-    if (!m_pointerInside || ignorePointer) {
+    if (!onPanel || ignorePointer) {
       return false;
     }
-    m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+    m_inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
     break;
   }
   case PointerEvent::Type::Button: {
     bool pressed = event.pressed;
 
     // Click outside panel closes it.
-    if (pressed && !m_pointerInside) {
+    if (pressed && !onPanel && m_inputDispatcher.acceptsPointer(event.source)) {
       closePanel();
       return false;
     }
 
-    if (m_pointerInside) {
+    if (onPanel) {
       if (ignorePointer) {
         return true;
       }
       if (pressed
           && event.surface == m_wlSurface
-          && m_inputDispatcher.hoveredArea() == nullptr
+          && m_inputDispatcher.acceptsPointer(event.source)
+          && !m_inputDispatcher.pointerCaptured()
+          && m_inputDispatcher.inputAreaAt(static_cast<float>(event.sx), static_cast<float>(event.sy)) == nullptr
           && m_activePanel != nullptr
           && m_activePanel->dismissTransientUi()) {
         refresh();
@@ -1923,13 +1936,13 @@ bool PanelManager::onPointerEvent(const PointerEvent& event) {
 
       m_inputDispatcher.pointerButton(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-          event.touch
+          event.source
       );
     }
     break;
   }
   case PointerEvent::Type::Axis: {
-    if (!m_pointerInside || ignorePointer) {
+    if (!onPanel || ignorePointer) {
       return false;
     }
     m_inputDispatcher.pointerAxis(
@@ -1950,7 +1963,7 @@ bool PanelManager::onPointerEvent(const PointerEvent& event) {
     }
   }
 
-  return m_pointerInside;
+  return onPanel;
 }
 
 bool PanelManager::isOpen() const noexcept { return m_surface != nullptr && m_activePanel != nullptr; }
@@ -2145,7 +2158,7 @@ void PanelManager::endAttachedPopup(wl_surface* surface) {
     if (!ignorePointer) {
       m_inputDispatcher.pointerEnter(
           static_cast<float>(m_platform->lastPointerX()), static_cast<float>(m_platform->lastPointerY()),
-          m_platform->lastInputSerial()
+          m_platform->wayland().pointerEnterSerial()
       );
     }
   } else {

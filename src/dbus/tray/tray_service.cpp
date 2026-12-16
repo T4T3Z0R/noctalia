@@ -851,12 +851,13 @@ TrayService::~TrayService() = default;
 
 void TrayService::setChangeCallback(ChangeCallback callback) { m_changeCallback = std::move(callback); }
 
-void TrayService::setMenuToggleCallback(MenuToggleCallback callback) { m_menuToggleCallback = std::move(callback); }
+void TrayService::setMenuToggleActionFactory(MenuToggleActionFactory factory) {
+  m_menuToggleActionFactory = std::move(factory);
+}
 
-void TrayService::requestMenuToggle(const std::string& itemId, float contentScale) const {
-  if (m_menuToggleCallback) {
-    m_menuToggleCallback(itemId, contentScale);
-  }
+std::function<void()>
+TrayService::menuToggleAction(const std::string& itemId, float contentScale, std::uint32_t pressSerial) const {
+  return m_menuToggleActionFactory ? m_menuToggleActionFactory(itemId, contentScale, pressSerial) : nullptr;
 }
 
 std::size_t TrayService::itemCount() const noexcept { return m_items.size(); }

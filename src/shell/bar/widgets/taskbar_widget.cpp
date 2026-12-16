@@ -1134,7 +1134,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
             return;
           }
           if (data.button == BTN_RIGHT && areaPtr != nullptr) {
-            openTaskContextMenu(*current, *areaPtr);
+            openTaskContextMenu(*current, *areaPtr, data.serial);
           }
           return;
         }
@@ -1170,7 +1170,7 @@ void TaskbarWidget::buildTaskButtons(Renderer& renderer) {
         if (data.button == BTN_RIGHT
             && areaPtr != nullptr
             && (current->firstHandle != nullptr || !current->exactWindowId.empty() || compositors::isKde())) {
-          openTaskContextMenu(*current, *areaPtr, cycleCandidates);
+          openTaskContextMenu(*current, *areaPtr, data.serial, cycleCandidates);
         }
       });
     } else {
@@ -3000,13 +3000,15 @@ bool TaskbarWidget::onPointerEvent(const PointerEvent& event) {
   return consumed;
 }
 
-void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, const std::vector<TaskRef>& members) {
+void TaskbarWidget::openTaskContextMenu(
+    const TaskModel& task, InputArea& area, std::uint32_t pressSerial, const std::vector<TaskRef>& members
+) {
   auto* renderContext = PanelManager::instance().renderContext();
   if (renderContext == nullptr) {
     return;
   }
 
-  wl_surface* pointerSurface = m_platform.lastPointerSurface();
+  wl_surface* pointerSurface = m_platform.wayland().currentPointingEvent().surface;
   auto* layerSurface = m_platform.layerSurfaceFor(pointerSurface);
   if (layerSurface == nullptr) {
     return;
@@ -3335,6 +3337,7 @@ void TaskbarWidget::openTaskContextMenu(const TaskModel& task, InputArea& area, 
                   .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(pointerSurface),
               },
           .pointerParentSurface = pointerSurface,
+          .inputSerial = pressSerial,
           .placement = placement,
       }
   );

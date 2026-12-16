@@ -167,16 +167,22 @@ namespace capture {
 
   void AnnotationDocument::beginInteraction() {
     m_undo.push_back(m_annotations);
+    m_interactionOpen = true;
+  }
+
+  void AnnotationDocument::endInteraction() noexcept {
+    if (!m_interactionOpen) {
+      return;
+    }
+    m_interactionOpen = false;
     while (m_undo.size() > kHistoryLimit) {
       m_undo.pop_front();
     }
     m_redo.clear();
-    m_interactionOpen = true;
   }
 
   void AnnotationDocument::discardInteraction() {
-    m_interactionOpen = false;
-    if (m_undo.empty()) {
+    if (!std::exchange(m_interactionOpen, false) || m_undo.empty()) {
       return;
     }
     m_annotations = std::move(m_undo.back());

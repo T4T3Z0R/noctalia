@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -33,7 +34,7 @@ public:
   void initialize(WaylandConnection& wayland, ConfigService* config, TrayService* tray, RenderContext* renderContext);
   void onTrayChanged();
 
-  void toggleForItem(const std::string& itemId, float contentScale = 1.0F);
+  std::function<void()> toggleAction(const std::string& itemId, float contentScale, std::uint32_t pressSerial);
   void close();
   void onFontChanged();
   void onThemeChanged();
@@ -65,7 +66,9 @@ private:
   bool ownsSurface(wl_surface* surface) const;
   float contentScale() const noexcept;
   float menuWidth() const noexcept;
-  void ensureSurface();
+  void
+  toggleForItem(const std::string& itemId, float contentScale, const PointerEvent& pointing, std::uint32_t pressSerial);
+  void ensureSurface(const PointerEvent& pointing, std::uint32_t pressSerial);
   void resizeMainSurfaceToEntries();
   void destroySurface();
   void restoreBarKeyboardInteractivity();

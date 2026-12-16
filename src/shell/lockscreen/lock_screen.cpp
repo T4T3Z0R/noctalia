@@ -451,6 +451,7 @@ void LockScreen::onConfigChanged() {
   }
   for (auto& instance : m_instances) {
     if (instance.surface != nullptr) {
+      instance.surface->onConfigChanged();
       applyLockscreenStyle(*instance.surface);
     }
   }
@@ -476,38 +477,32 @@ void LockScreen::onPointerEvent(const PointerEvent& event) {
     return;
   }
 
-  if (event.type == PointerEvent::Type::Enter && event.surface != nullptr) {
-    m_pointerSurface = event.surface;
-    m_pointerEnterX = event.sx;
-    m_pointerEnterY = event.sy;
-  } else if (event.type == PointerEvent::Type::Leave && event.surface == m_pointerSurface) {
-    m_pointerSurface = nullptr;
-  } else if (
-      (event.type == PointerEvent::Type::Button || event.type == PointerEvent::Type::Axis) && event.surface != nullptr
-  ) {
-    m_pointerSurface = event.surface;
-  }
-
-  if (event.type == PointerEvent::Type::Motion && isInGracePeriod()) {
-    const double dx = event.sx - m_pointerEnterX;
-    const double dy = event.sy - m_pointerEnterY;
-    if (std::sqrt(dx * dx + dy * dy) > 5.0) {
-      tryGraceUnlock();
-      return;
+  if (event.source.isMouse()) {
+    if (event.type == PointerEvent::Type::Enter && event.surface != nullptr) {
+      m_pointerSurface = event.surface;
+      m_pointerEnterX = event.sx;
+      m_pointerEnterY = event.sy;
+    } else if (
+        (event.type == PointerEvent::Type::Leave || event.type == PointerEvent::Type::Cancel)
+        && event.surface == m_pointerSurface
+    ) {
+      m_pointerSurface = nullptr;
+    }
+    if (event.type == PointerEvent::Type::Motion && isInGracePeriod() && event.surface == m_pointerSurface) {
+      const double dx = event.sx - m_pointerEnterX;
+      const double dy = event.sy - m_pointerEnterY;
+      if (std::sqrt(dx * dx + dy * dy) > 5.0) {
+        tryGraceUnlock();
+        return;
+      }
     }
   }
 
-  wl_surface* target = event.surface != nullptr ? event.surface : m_pointerSurface;
-  if (target == nullptr) {
-    return;
-  }
-
   for (auto& instance : m_instances) {
-    if (instance.surface->wlSurface() == target) {
-      if (!instance.surface->transitionInputReady()) {
-        return;
+    if (instance.surface != nullptr && event.targets(instance.surface->wlSurface())) {
+      if (event.type == PointerEvent::Type::Cancel || instance.surface->transitionInputReady()) {
+        instance.surface->onPointerEvent(event);
       }
-      instance.surface->onPointerEvent(event);
       return;
     }
   }
@@ -1305,9 +1300,9 @@ void LockScreen::createInstance(const WaylandOutput& output) {
   auto surface = std::make_unique<LockSurface>(*m_wayland, m_configService);
   surface->setRenderContext(m_renderContext);
   surface->setTextureCache(m_textureCache);
+  surface->setOutputKey(desktop_widgets::outputKey(output));
   surface->setLockedState(m_locked);
   applyLockscreenStyle(*surface);
-  surface->setOutputKey(desktop_widgets::outputKey(output));
   if (m_configService != nullptr) {
     surface->setWallpaperPath(wallpaperPathForOutput(output.connectorName));
     const WallpaperFillMode fillMode = m_configService->config().wallpaper.fillMode;

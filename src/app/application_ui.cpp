@@ -433,7 +433,9 @@ void Application::initInputDispatch() {
   m_wayland.setPointerEventCallback([this](const PointerEvent& event) {
     if (m_lockScreen.isActive()) {
       m_lockScreen.onPointerEvent(event);
-      return;
+      if (event.type != PointerEvent::Type::Cancel) {
+        return;
+      }
     }
     if (m_windowSwitcher.isActive()) {
       if (m_windowSwitcher.onPointerEvent(event)) {

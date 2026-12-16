@@ -86,6 +86,7 @@ public:
   void selectAllPassword();
   void clearPasswordSelection();
   void onThemeChanged();
+  void onConfigChanged();
   void onGpuResourcesInvalidated();
   void prepareForGraphicsReset() noexcept;
   void forceRepaintAfterResume();
@@ -111,6 +112,8 @@ protected:
   void onFrameCallbackDone() override;
 
 private:
+  friend struct LockSurfaceOskTest;
+
   struct ForecastColumn {
     Flex* column = nullptr;
     Label* day = nullptr;
@@ -144,7 +147,7 @@ private:
   void applyWallpaperTexture();
   void applyBlurredDesktopTexture();
   void releaseCaptureTextures();
-  void layoutScene(std::uint32_t width, std::uint32_t height);
+  void layoutScene(Renderer& renderer, std::uint32_t width, std::uint32_t height);
   void updateCopy();
   void syncRegularExtras(Renderer& renderer);
   void rebuildSessionButtons();
@@ -155,6 +158,9 @@ private:
   std::string resolveStatusText(const lockscreen_login_box::LoginBoxStyle& style, bool& isError) const;
   bool passwordFieldContainsPoint(float sceneX, float sceneY) const;
   void focusPasswordField();
+  bool oskConfigured() const;
+  bool canUseOsk() const;
+  void syncOskAvailability();
   void handleOskAction(LockscreenKeyboardAction action);
 
   ext_session_lock_surface_v1* m_lockSurface = nullptr;

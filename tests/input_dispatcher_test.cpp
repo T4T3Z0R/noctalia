@@ -8,6 +8,8 @@
 
 namespace {
 
+  constexpr PointerSource kTouch{PointerSource::Kind::Touch};
+
   InputArea* addArea(Node& root) {
     auto area = std::make_unique<InputArea>();
     area->setSize(40.0F, 40.0F);
@@ -16,7 +18,7 @@ namespace {
 
   bool press(InputDispatcher& dispatcher) {
     dispatcher.pointerEnter(10.0F, 10.0F, 1);
-    return dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 0, 0, false);
+    return dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 0, 0);
   }
 
   struct TouchScrollScene {
@@ -120,8 +122,8 @@ int main() {
     area->setOnClick([&clicked](const InputArea::PointerData& data) { clicked = data; });
     dispatcher.setSceneRoot(root.get());
     dispatcher.pointerEnter(10.0F, 12.0F, 40);
-    dispatcher.pointerButton(10.0F, 12.0F, BTN_LEFT, true, 41, 100, false);
-    dispatcher.pointerButton(11.0F, 13.0F, BTN_LEFT, false, 42, 101, false);
+    dispatcher.pointerButton(10.0F, 12.0F, BTN_LEFT, true, 41, 100);
+    dispatcher.pointerButton(11.0F, 13.0F, BTN_LEFT, false, 42, 101);
     // Click callbacks preserve the initiating press coordinates, serial, and time.
     TEST_CHECK(clicked.sceneX == 10.0F && clicked.sceneY == 12.0F && clicked.serial == 41 && clicked.time == 100);
   }
@@ -160,7 +162,7 @@ int main() {
     // Explicit cancellation clears pressed state.
     TEST_CHECK(!area->pressed());
 
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 0, 0, false);
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 0, 0);
     // Release after explicit cancellation does not click.
     TEST_CHECK(clicks == 0);
   }
@@ -223,7 +225,7 @@ int main() {
     TEST_CHECK(!dragging);
 
     dispatcher.pointerEnter(10.0F, 10.0F, 3);
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 0, 0, false);
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 0, 0);
     // Release after pointer-leave cancellation does not drop.
     TEST_CHECK(drops == 0);
     dispatcher.setSceneRoot(nullptr);
@@ -343,7 +345,7 @@ int main() {
     TEST_CHECK(cursor == hoveredCursor);
 
     // Cursor-authority setup press is consumed by accepting ancestor.
-    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 0, 0, false));
+    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 0, 0));
     // Accepting ancestor captures pointer.
     TEST_CHECK(dispatcher.pointerCaptured());
     dispatcher.pointerMotion(10.0F, 10.0F, 2);
@@ -355,12 +357,12 @@ int main() {
     // Captured area owns cursor while capture is held.
     TEST_CHECK(cursor == capturedCursor);
 
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 0, 0, false);
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 0, 0);
     // Hovered area regains cursor after release.
     TEST_CHECK(cursor == hoveredCursor);
 
     // Cursor-authority cancellation setup press is consumed.
-    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 0, 0, false));
+    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 0, 0));
     dispatcher.pointerMotion(10.0F, 10.0F, 3);
     // Captured area owns cursor before cancellation.
     TEST_CHECK(cursor == capturedCursor);
@@ -384,16 +386,16 @@ int main() {
     scene.row->setOnClick([&rowClicks](const InputArea::PointerData&) { ++rowClicks; });
     scene.viewport->setOnPress([&viewportPresses](const InputArea::PointerData&) { ++viewportPresses; });
     dispatcher.setSceneRoot(scene.root.get());
-    dispatcher.pointerEnter(10.0F, 10.0F, 1);
+    dispatcher.pointerEnter(10.0F, 10.0F, 1, kTouch);
 
     // Touch tap press is consumed while direction is pending.
-    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, true));
+    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, kTouch));
     // Touch tap press is deferred until release.
     TEST_CHECK(rowPresses == 0);
     // Touch tap does not press the scroll viewport.
     TEST_CHECK(viewportPresses == 0);
 
-    dispatcher.pointerButton(12.0F, 11.0F, BTN_LEFT, false, 2, 20, true);
+    dispatcher.pointerButton(12.0F, 11.0F, BTN_LEFT, false, 2, 20, kTouch);
     // Touch tap delivers the deferred child press.
     TEST_CHECK(rowPresses == 1);
     // Touch tap clicks the child.
@@ -425,10 +427,10 @@ int main() {
     });
     scene.viewport->setOnMotion([&viewportMotions](const InputArea::PointerData&) { ++viewportMotions; });
     dispatcher.setSceneRoot(scene.root.get());
-    dispatcher.pointerEnter(10.0F, 10.0F, 1);
+    dispatcher.pointerEnter(10.0F, 10.0F, 1, kTouch);
 
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, true);
-    dispatcher.pointerMotion(10.0F, 30.0F, 2);
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, kTouch);
+    dispatcher.pointerMotion(10.0F, 30.0F, 2, kTouch);
     // Vertical touch drag presses the scroll viewport at claim.
     TEST_CHECK(viewportPresses == 1);
     // Vertical touch drag forwards current motion to the viewport.
@@ -438,7 +440,7 @@ int main() {
     // Vertical touch drag captures the viewport.
     TEST_CHECK(dispatcher.pointerCaptured());
 
-    dispatcher.pointerButton(10.0F, 30.0F, BTN_LEFT, false, 3, 20, true);
+    dispatcher.pointerButton(10.0F, 30.0F, BTN_LEFT, false, 3, 20, kTouch);
     // Vertical touch drag releases the scroll viewport.
     TEST_CHECK(viewportReleases == 1);
     // Vertical touch drag does not click the child.
@@ -459,17 +461,17 @@ int main() {
     scene.row->setOnMotion([&rowMotions](const InputArea::PointerData&) { ++rowMotions; });
     scene.viewport->setOnPress([&viewportPresses](const InputArea::PointerData&) { ++viewportPresses; });
     dispatcher.setSceneRoot(scene.root.get());
-    dispatcher.pointerEnter(10.0F, 10.0F, 1);
+    dispatcher.pointerEnter(10.0F, 10.0F, 1, kTouch);
 
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, true);
-    dispatcher.pointerMotion(30.0F, 12.0F, 2);
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, kTouch);
+    dispatcher.pointerMotion(30.0F, 12.0F, 2, kTouch);
     // Horizontal touch drag delivers the deferred child press.
     TEST_CHECK(rowPresses == 1);
     // Horizontal touch drag forwards current motion to the child.
     TEST_CHECK(rowMotions == 1);
     // Horizontal touch drag is not claimed by a vertical viewport.
     TEST_CHECK(viewportPresses == 0);
-    dispatcher.pointerButton(30.0F, 12.0F, BTN_LEFT, false, 3, 20, true);
+    dispatcher.pointerButton(30.0F, 12.0F, BTN_LEFT, false, 3, 20, kTouch);
   }
 
   {
@@ -482,10 +484,10 @@ int main() {
     scene.row->setOnClick([&rowClicks](const InputArea::PointerData&) { ++rowClicks; });
     scene.viewport->setOnPress([&viewportPresses](const InputArea::PointerData&) { ++viewportPresses; });
     dispatcher.setSceneRoot(scene.root.get());
-    dispatcher.pointerEnter(10.0F, 10.0F, 1);
+    dispatcher.pointerEnter(10.0F, 10.0F, 1, kTouch);
 
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, true);
-    dispatcher.pointerLeave();
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, kTouch);
+    dispatcher.pointerLeave(kTouch);
     // Pointer leave drops a deferred touch press without a click.
     TEST_CHECK(rowPresses == 0 && rowClicks == 0);
     // Pointer leave does not claim a deferred touch press.
@@ -493,7 +495,37 @@ int main() {
     // Pointer leave leaves no touch capture.
     TEST_CHECK(!dispatcher.pointerCaptured());
     // Release after a deferred touch leave is ignored.
-    TEST_CHECK(!dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 2, 20, true));
+    TEST_CHECK(!dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 2, 20, kTouch));
+  }
+
+  {
+    InputDispatcher dispatcher;
+    TouchScrollScene scene;
+    Node unrelated;
+    int clicks = 0;
+    int cancels = 0;
+    scene.row->setOnClick([&](const auto&) { ++clicks; });
+    scene.row->setOnCancel([&] { ++cancels; });
+    dispatcher.setSceneRoot(scene.root.get());
+
+    TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 1, 10, kTouch));
+    TEST_CHECK(!dispatcher.pointerCaptured());
+    dispatcher.cancelPointerCaptureUnder(unrelated);
+    TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, false, 2, 20, kTouch));
+    TEST_CHECK(clicks == 1);
+
+    TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 3, 30, kTouch));
+    dispatcher.cancelPointerCaptureUnder(*scene.row);
+    TEST_CHECK(!dispatcher.pointerButton(10, 10, BTN_LEFT, false, 4, 40, kTouch));
+    TEST_CHECK(clicks == 1 && cancels == 0);
+
+    TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 5, 50));
+    dispatcher.cancelPointerCaptureUnder(unrelated);
+    TEST_CHECK(dispatcher.pointerCaptured());
+    dispatcher.cancelPointerCaptureUnder(*scene.row);
+    TEST_CHECK(!dispatcher.pointerCaptured() && cancels == 1);
+    TEST_CHECK(!dispatcher.pointerButton(10, 10, BTN_LEFT, false, 6, 60));
+    TEST_CHECK(clicks == 1);
   }
 
   {
@@ -511,12 +543,12 @@ int main() {
     dispatcher.pointerEnter(10.0F, 10.0F, 1);
 
     // Mouse press remains immediately consumed.
-    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10, false));
+    TEST_CHECK(dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, true, 1, 10));
     // Mouse press reaches the child immediately.
     TEST_CHECK(rowPresses == 1);
     // Mouse press is not handed to the touch-scroll viewport.
     TEST_CHECK(viewportPresses == 0);
-    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 2, 20, false);
+    dispatcher.pointerButton(10.0F, 10.0F, BTN_LEFT, false, 2, 20);
   }
 
   return 0;

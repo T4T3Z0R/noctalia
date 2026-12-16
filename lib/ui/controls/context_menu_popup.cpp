@@ -225,6 +225,8 @@ void ContextMenuPopup::close() {
     s_openMenu = nullptr;
   }
   restoreParentKeyboardInteractivity();
+  m_inputDispatcher.pointerLeave();
+  m_inputDispatcher.setSceneRoot(nullptr);
   m_menu = nullptr;
   m_scrollView = nullptr;
   m_sceneRoot.reset();
@@ -291,7 +293,7 @@ bool ContextMenuPopup::onPointerEvent(const PointerEvent& event) {
     return false;
   }
 
-  const bool captured = m_inputDispatcher.pointerCaptured();
+  const bool captured = m_inputDispatcher.pointerCaptured(event.source);
   const bool onPopup = (event.surface != nullptr && event.surface == m_wlSurface);
   auto localX = static_cast<float>(event.sx);
   auto localY = static_cast<float>(event.sy);
@@ -309,53 +311,71 @@ bool ContextMenuPopup::onPointerEvent(const PointerEvent& event) {
     mapped = true;
   }
 
+  if (event.type == PointerEvent::Type::Button && event.pressed && !m_inputDispatcher.acceptsPointer(event.source)) {
+    return true;
+  }
+
   switch (event.type) {
   case PointerEvent::Type::Enter:
     if (onPopup) {
-      m_pointerInside = true;
-      m_inputDispatcher.pointerEnter(localX, localY, event.serial);
+      if (event.source.isMouse()) {
+        m_pointerInside = true;
+      }
+      m_inputDispatcher.pointerEnter(localX, localY, event.serial, event.source);
     } else if (mapped) {
       // Parent-surface enter during a captured drag: swallow it so the parent's hover
       // states don't react while the drag owns the pointer.
       return true;
     }
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    if (onPopup) {
-      m_pointerInside = false;
-      // A captured drag survives leaving the surface; the deferred leave is delivered on release.
-      if (!captured) {
-        m_inputDispatcher.pointerLeave();
+    if (mapped) {
+      if (event.source.isMouse()) {
+        m_pointerInside = false;
+      }
+      // Mouse drags can continue onto the parent of a grabbed popup.
+      if (event.type == PointerEvent::Type::Cancel || !event.source.isMouse() || !captured) {
+        m_inputDispatcher.pointerLeave(event.source);
+        if (!onPopup) {
+          return true;
+        }
       }
     }
     break;
   case PointerEvent::Type::Motion:
-    if (mapped || m_pointerInside) {
+    if (mapped || event.targets(m_wlSurface, m_pointerInside)) {
       if (onPopup) {
-        m_pointerInside = true;
+        if (event.source.isMouse()) {
+          m_pointerInside = true;
+        }
       }
-      m_inputDispatcher.pointerMotion(localX, localY, 0);
+      m_inputDispatcher.pointerMotion(localX, localY, 0, event.source);
       return true;
     }
     break;
   case PointerEvent::Type::Button:
-    if (mapped || m_pointerInside) {
+    if (mapped || event.targets(m_wlSurface, m_pointerInside)) {
       if (onPopup) {
-        m_pointerInside = true;
+        if (event.source.isMouse()) {
+          m_pointerInside = true;
+        }
       }
       const bool pressed = event.pressed;
-      m_inputDispatcher.pointerButton(localX, localY, event.button, pressed, event.serial, event.time, event.touch);
-      if (!pressed && captured && !onPopup) {
+      m_inputDispatcher.pointerButton(localX, localY, event.button, pressed, event.serial, event.time, event.source);
+      if (!pressed && captured && !onPopup && !m_inputDispatcher.pointerCaptured(event.source)) {
         m_pointerInside = false;
-        m_inputDispatcher.pointerLeave();
+        m_inputDispatcher.pointerLeave(event.source);
       }
       return true;
     }
     break;
   case PointerEvent::Type::Axis:
-    if (onPopup || m_pointerInside) {
+    if (event.targets(m_wlSurface, m_pointerInside)) {
       if (onPopup) {
-        m_pointerInside = true;
+        if (event.source.isMouse()) {
+          m_pointerInside = true;
+        }
       }
       const bool consumed = m_inputDispatcher.pointerAxis(
           localX, localY, event.axis, event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120,

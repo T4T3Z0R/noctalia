@@ -719,12 +719,6 @@ namespace capture {
   void AnnotationOverlay::cancel() {
     const bool wasActive = m_active;
     m_active = false;
-    m_gestureActive = false;
-    m_gestureInstance = nullptr;
-    m_moveIndex.reset();
-    m_cropDragging = false;
-    m_textInstance = nullptr;
-    m_textIndex.reset();
     m_strokePanelOpen = false;
     m_zoomPanelOpen = false;
     m_capturePanelOpen = false;
@@ -840,12 +834,9 @@ namespace capture {
   }
 
   void AnnotationOverlay::destroySurfaces() {
-    // A gesture cut short by the teardown (Freeze mid-drag, an output going away) has a
-    // snapshot pushed and a half-drawn annotation appended; roll it back rather than leave the
-    // document with an interaction nobody can close.
-    if (m_gestureActive && m_gestureInstance != nullptr) {
-      documentFor(*m_gestureInstance).discardInteraction();
-    }
+    cancelGesture(false);
+    m_panInstance = nullptr;
+    m_toolbarDragInstance = nullptr;
     if (!m_instances.empty()) {
       // A tooltip is an xdg_popup on one of these layer surfaces and must not outlive it.
       TooltipManager::instance().forceDestroy();
@@ -878,14 +869,6 @@ namespace capture {
       inst->animations.cancelAll();
     }
     m_instances.clear();
-    m_gestureInstance = nullptr;
-    m_gestureActive = false;
-    m_panInstance = nullptr;
-    m_textInstance = nullptr;
-    m_textIndex.reset();
-    m_moveIndex.reset();
-    m_toolbarDragInstance = nullptr;
-    m_cropDragging = false;
     clearBlurCache();
   }
 
@@ -1323,7 +1306,15 @@ namespace capture {
     canvas->setOnMotion([this, instPtr](const InputArea::PointerData& data) {
       onCanvasMotion(*instPtr, static_cast<double>(data.localX), static_cast<double>(data.localY));
     });
-    canvas->setOnCancel([this] { m_panInstance = nullptr; });
+    canvas->setOnCancel([this, instPtr] {
+      if (m_panInstance == instPtr) {
+        m_panInstance = nullptr;
+      }
+      // After placement, text is a keyboard edit with its own Return/Escape lifecycle.
+      if (m_gestureInstance == instPtr && !m_textIndex.has_value()) {
+        cancelGesture();
+      }
+    });
     // Ctrl+wheel zooms the capture around the pointer; InputArea quantizes the stream into steps.
     canvas->setOnAxisHandler([this, instPtr](const InputArea::PointerData& data) {
       const std::uint32_t modifiers = m_wayland != nullptr ? m_wayland->keyboardModifiers() : 0;
@@ -2074,7 +2065,7 @@ namespace capture {
     }
 
     Instance* target = instanceForSurface(event.surface);
-    if (target == nullptr) {
+    if (target == nullptr && event.source.isMouse() && event.surface == nullptr) {
       for (auto& inst : m_instances) {
         if (inst != nullptr && inst->pointerInside) {
           target = inst.get();
@@ -2091,7 +2082,9 @@ namespace capture {
 
     // Surface-local pointer position, kept for the toolbar drag which needs an absolute
     // anchor rather than the handle-relative deltas a relayout invalidates.
-    if (event.type != PointerEvent::Type::Leave) {
+    if (event.type != PointerEvent::Type::Leave
+        && event.type != PointerEvent::Type::Cancel
+        && (m_toolbarDragInstance == nullptr || target->inputDispatcher.pointerCaptured(event.source))) {
       m_pointerX = event.sx;
       m_pointerY = event.sy;
     }
@@ -2099,44 +2092,57 @@ namespace capture {
     switch (event.type) {
     case PointerEvent::Type::Enter:
       if (onTarget) {
-        target->pointerInside = true;
-        target->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        if (event.source.isMouse()) {
+          target->pointerInside = true;
+        }
+        target->inputDispatcher.pointerEnter(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
       }
       return onTarget;
+    case PointerEvent::Type::Cancel:
     case PointerEvent::Type::Leave:
-      if (onTarget || target->pointerInside) {
-        target->pointerInside = false;
-        target->inputDispatcher.pointerLeave();
+      if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
+        if (event.source.isMouse()) {
+          target->pointerInside = false;
+        }
+        target->inputDispatcher.pointerLeave(event.source);
         return true;
       }
       return false;
     case PointerEvent::Type::Motion:
       if (onTarget) {
-        target->pointerInside = true;
+        if (event.source.isMouse()) {
+          target->pointerInside = true;
+        }
       }
-      if (onTarget || target->pointerInside) {
-        if (m_toolbarDragInstance != nullptr) {
+      if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
+        if (m_toolbarDragInstance == target && target->inputDispatcher.pointerCaptured(event.source)) {
           dragToolbarTo(event.sx, event.sy);
           return true;
         }
-        target->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+        target->inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+        );
         return true;
       }
       return false;
     case PointerEvent::Type::Button: {
       if (onTarget) {
-        target->pointerInside = true;
+        if (event.source.isMouse()) {
+          target->pointerInside = true;
+        }
       }
-      if (!onTarget && !target->pointerInside) {
+      if (!event.targets(target->surface->wlSurface(), target->pointerInside)) {
         return false;
       }
       return target->inputDispatcher.pointerButton(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
-          event.time, event.touch
+          event.time, event.source
       );
     }
     case PointerEvent::Type::Axis:
-      if (onTarget || target->pointerInside) {
+      if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
         return target->inputDispatcher.pointerAxis(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
             event.axisDiscrete, event.axisValue120, event.axisLines
@@ -2149,12 +2155,18 @@ namespace capture {
   }
 
   void AnnotationOverlay::onCanvasPress(Instance& inst, double localX, double localY, bool pressed) {
+    if (m_panInstance != nullptr && m_panInstance != &inst) {
+      return;
+    }
+    if (m_gestureActive && m_gestureInstance != &inst && !m_textIndex.has_value()) {
+      return;
+    }
     if (!pressed) {
-      if (m_panInstance != nullptr) {
+      if (m_panInstance == &inst) {
         m_panInstance = nullptr;
-        return;
+      } else if (m_gestureInstance == &inst) {
+        finishGesture();
       }
-      finishGesture();
       return;
     }
 
@@ -2233,6 +2245,7 @@ namespace capture {
       m_gestureActive = true;
       m_cropDragging = true;
       m_cropStart = point;
+      m_cropBeforeDrag = doc.crop();
       doc.setCrop(std::nullopt);
       inst.renderedGeneration = doc.generation();
       updateCropVisuals(inst);
@@ -2418,6 +2431,7 @@ namespace capture {
       redrawActive(inst);
     } else if (m_cropDragging) {
       m_cropDragging = false;
+      m_cropBeforeDrag.reset();
       m_gestureActive = false;
       m_gestureInstance = nullptr;
       if (const auto crop = doc.crop(); crop.has_value() && (crop->width < 2.0 || crop->height < 2.0)) {
@@ -2445,6 +2459,39 @@ namespace capture {
 
     if (inst.surface != nullptr) {
       inst.surface->requestUpdateOnly();
+    }
+  }
+
+  void AnnotationOverlay::cancelGesture(bool updateVisuals) {
+    if (!m_gestureActive || m_gestureInstance == nullptr) {
+      return;
+    }
+    Instance& inst = *m_gestureInstance;
+    AnnotationDocument& doc = documentFor(inst);
+    const bool crop = m_cropDragging;
+    if (crop) {
+      doc.setCrop(m_cropBeforeDrag);
+    } else {
+      doc.discardInteraction();
+    }
+    m_cropBeforeDrag.reset();
+    m_cropDragging = false;
+    m_moveIndex.reset();
+    m_textIndex.reset();
+    m_textInstance = nullptr;
+    m_gestureActive = false;
+    m_gestureInstance = nullptr;
+    if (updateVisuals) {
+      if (crop) {
+        inst.renderedGeneration = doc.generation();
+        updateCropVisuals(inst);
+      } else {
+        inst.committedNeedsFullRedraw = true;
+        redrawActive(inst);
+      }
+      if (inst.surface != nullptr) {
+        inst.surface->requestUpdateOnly();
+      }
     }
   }
 
@@ -2478,18 +2525,7 @@ namespace capture {
     if (!m_textIndex.has_value() || m_textInstance == nullptr) {
       return;
     }
-    Instance& inst = *m_textInstance;
-    AnnotationDocument& doc = documentFor(inst);
-    m_textIndex.reset();
-    m_textInstance = nullptr;
-    doc.discardInteraction();
-    m_gestureActive = false;
-    m_gestureInstance = nullptr;
-    inst.renderedGeneration = doc.generation();
-    redrawActive(inst);
-    if (inst.surface != nullptr) {
-      inst.surface->requestUpdateOnly();
-    }
+    cancelGesture();
   }
 
   bool AnnotationOverlay::handleTextKey(const KeyboardEvent& event) {
@@ -2664,19 +2700,7 @@ namespace capture {
         return true;
       }
       if (m_gestureActive && m_gestureInstance != nullptr) {
-        Instance* inst = m_gestureInstance;
-        AnnotationDocument& doc = documentFor(*inst);
-        m_gestureActive = false;
-        m_gestureInstance = nullptr;
-        m_moveIndex.reset();
-        m_cropDragging = false;
-        doc.discardInteraction();
-        inst->committedNeedsFullRedraw = true;
-        redrawActive(*inst);
-        updateCropVisuals(*inst);
-        if (inst->surface != nullptr) {
-          inst->surface->requestUpdateOnly();
-        }
+        cancelGesture();
         return true;
       }
       if (Instance* inst = exportTarget(); inst != nullptr && documentFor(*inst).crop().has_value()) {

@@ -80,6 +80,7 @@ namespace capture {
     bool modifierMode() const;
     bool modifierHeld() const;
     void setSpaceHeld(bool held);
+    void cancelDrag();
     void completeSelection();
     void selectEntireDesktop();
     void confirmPendingSelection(ConfirmAction action = ConfirmAction::None);
@@ -93,6 +94,7 @@ namespace capture {
     std::vector<std::unique_ptr<Instance>> m_instances;
     std::vector<FrozenScreenshot> m_frozenScreenshots;
     std::optional<LogicalRect> m_abandonedRegion;
+    std::optional<LogicalRect> m_regionBeforeDrag;
     std::string m_copyKeybindLabel;
     std::string m_saveKeybindLabel;
     std::string m_cancelKeybindLabel;
@@ -109,6 +111,7 @@ namespace capture {
     bool m_confirmRegion = false;
     bool m_confirming = false;
     bool m_dragging = false;
+    wl_output* m_dragOutput = nullptr;
     std::uint32_t m_dragButton = 0;
     double m_startGlobalX = 0.0;
     double m_startGlobalY = 0.0;

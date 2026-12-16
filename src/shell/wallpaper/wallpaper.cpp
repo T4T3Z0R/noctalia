@@ -389,18 +389,17 @@ bool Wallpaper::onPointerEvent(const PointerEvent& event) {
   }
 
   wl_surface* eventSurface = event.surface;
-  if (eventSurface == nullptr) {
+  if (eventSurface == nullptr && event.source.isMouse()) {
     eventSurface = m_wayland->lastPointerSurface();
   }
   if (!ownsSurface(eventSurface)) {
     return false;
   }
 
-  if (event.type == PointerEvent::Type::Enter || event.type == PointerEvent::Type::Motion) {
-    const std::uint32_t serial = event.serial != 0 ? event.serial : m_wayland->lastInputSerial();
-    if (serial != 0) {
-      m_wayland->setCursorShape(serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
-    }
+  if (event.source.isMouse()
+      && (event.type == PointerEvent::Type::Enter || event.type == PointerEvent::Type::Motion)
+      && eventSurface == m_wayland->lastPointerSurface()) {
+    m_wayland->setCursorShape(m_wayland->pointerEnterSerial(), WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
   }
 
   return true;

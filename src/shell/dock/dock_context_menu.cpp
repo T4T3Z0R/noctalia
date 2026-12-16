@@ -88,42 +88,61 @@ namespace shell::dock {
     switch (event.type) {
     case PointerEvent::Type::Enter:
       if (onPopup) {
-        popup.pointerInside = true;
-        popup.inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        if (event.source.isMouse()) {
+          popup.pointerInside = true;
+        }
+        popup.inputDispatcher.pointerEnter(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
       }
       break;
+    case PointerEvent::Type::Cancel:
     case PointerEvent::Type::Leave:
       if (onPopup) {
-        popup.pointerInside = false;
-        popup.inputDispatcher.pointerLeave();
+        if (event.source.isMouse()) {
+          popup.pointerInside = false;
+        }
+        popup.inputDispatcher.pointerLeave(event.source);
       }
       break;
     case PointerEvent::Type::Motion:
       if (onPopup) {
-        popup.pointerInside = true;
-        popup.inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+        if (event.source.isMouse()) {
+          popup.pointerInside = true;
+        }
+        popup.inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+        );
         consumed = true;
-      } else if (popup.pointerInside && event.surface != nullptr) {
+      } else if (event.source.isMouse() && popup.pointerInside && event.surface != nullptr) {
         // Grab may omit Leave when the pointer moves to another noctalia surface.
-        popup.pointerInside = false;
-        popup.inputDispatcher.pointerLeave();
+        if (event.source.isMouse()) {
+          popup.pointerInside = false;
+        }
+        popup.inputDispatcher.pointerLeave(event.source);
       }
       break;
     case PointerEvent::Type::Button:
       if (onPopup) {
-        popup.pointerInside = true;
+        if (event.source.isMouse()) {
+          popup.pointerInside = true;
+        }
         // Keep hover state synced before click dispatch so stationary pointers can
         // still activate rows even if Enter/Motion ordering is flaky.
-        popup.inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        popup.inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+        );
         const bool pressed = event.pressed;
         popup.inputDispatcher.pointerButton(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-            event.touch
+            event.source
         );
         consumed = true;
-      } else if (popup.pointerInside && event.surface != nullptr) {
-        popup.pointerInside = false;
-        popup.inputDispatcher.pointerLeave();
+      } else if (event.source.isMouse() && popup.pointerInside && event.surface != nullptr) {
+        if (event.source.isMouse()) {
+          popup.pointerInside = false;
+        }
+        popup.inputDispatcher.pointerLeave(event.source);
       }
       break;
     case PointerEvent::Type::Axis:
@@ -146,7 +165,8 @@ namespace shell::dock {
   std::unique_ptr<DockPopup> createItemMenu(
       CompositorPlatform& platform, ConfigService& config, RenderContext& renderContext,
       zwlr_layer_surface_v1* parentLayerSurface, wl_output* output, const DockConfig& dockConfig,
-      const DesktopEntry& entry, const std::vector<ToplevelInfo>& windows, const DockMenuCallbacks& callbacks
+      const DesktopEntry& entry, const std::vector<ToplevelInfo>& windows, const PointerEvent& pointing,
+      std::uint32_t pressSerial, const DockMenuCallbacks& callbacks
   ) {
     auto menu = std::make_unique<DockPopup>();
 
@@ -318,8 +338,8 @@ namespace shell::dock {
       offsetX = kGap;
     }
 
-    const auto ptrX = static_cast<std::int32_t>(platform.lastPointerX());
-    const auto ptrY = static_cast<std::int32_t>(platform.lastPointerY());
+    const auto ptrX = static_cast<std::int32_t>(pointing.sx);
+    const auto ptrY = static_cast<std::int32_t>(pointing.sy);
     const std::int32_t halfCell = std::max(1, dockConfig.iconSize / 2);
 
     // Pointer-centred cell (tray-style); panel-face anchors miss hover-zoom padding.
@@ -346,7 +366,7 @@ namespace shell::dock {
             | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y,
         .offsetX = offsetX,
         .offsetY = offsetY,
-        .serial = platform.lastInputSerial(),
+        .serial = pressSerial,
         .grab = true,
     };
     popup_chrome::applyToConfig(popupCfg, menuChrome, popupAttachmentForDockPosition(isBottom, isTop, isRight));

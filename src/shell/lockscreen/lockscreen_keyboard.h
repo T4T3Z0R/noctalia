@@ -3,11 +3,15 @@
 #include <cstdint>
 #include <functional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 class Flex;
 class Node;
 class Renderer;
 class Button;
+class InputDispatcher;
+struct LayoutRect;
 
 enum class LockscreenKeyboardActionType : std::uint8_t {
   Character,
@@ -34,6 +38,7 @@ public:
   void typeCharacter(char character);
   void backspace();
   void submit();
+  [[nodiscard]] char characterForKey(char character) const noexcept;
 
   [[nodiscard]] bool visible() const noexcept { return m_visible; }
   [[nodiscard]] bool symbolMode() const noexcept { return m_symbolMode; }
@@ -48,24 +53,29 @@ private:
 
 class LockscreenKeyboard {
 public:
-  explicit LockscreenKeyboard(Node& parent);
+  LockscreenKeyboard(Node& parent, InputDispatcher& input);
 
   void setActionCallback(LockscreenKeyboardModel::ActionCallback callback);
   void show();
   void hide();
   void reset();
-  void arrange(Renderer& renderer, float width, float height);
+  void setEnabled(bool enabled);
+  void arrange(Renderer& renderer, const LayoutRect& rect);
 
   [[nodiscard]] bool visible() const noexcept { return m_model.visible(); }
+  [[nodiscard]] bool acceptsActions() const noexcept;
 
 private:
+  void addCharacterKey(Flex& row, char character);
   void addCharacterRow(Flex& parent, std::string_view characters);
   void addControlRow(Flex& parent, bool symbols);
   void syncState();
 
+  InputDispatcher& m_input;
   LockscreenKeyboardModel m_model;
   Flex* m_root = nullptr;
   Flex* m_letterRows = nullptr;
   Flex* m_symbolRows = nullptr;
   Button* m_shiftButton = nullptr;
+  std::vector<std::pair<Button*, char>> m_letterKeys;
 };

@@ -4,6 +4,7 @@
 #include "system/desktop_entry.h"
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -66,7 +67,7 @@ namespace shell::dock {
   struct DockItemCallbacks {
     std::function<void(DockInstance&, const DockItemAction&)> activateOrLaunch;
     std::function<void(DockInstance&)> toggleLauncher;
-    std::function<void(DockInstance&, const DockItemAction&)> openItemMenu;
+    std::function<void(DockInstance&, const DockItemAction&, std::uint32_t)> openItemMenu;
     // Drag-to-reorder: only called when the source item is pinned.
     std::function<void(DockInstance&, std::size_t itemIndex, float mainPos)> beginDrag;
     std::function<void(DockInstance&, float mainPos)> updateDrag;

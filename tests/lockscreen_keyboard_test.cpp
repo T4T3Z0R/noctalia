@@ -1,8 +1,11 @@
 #include "render/scene/input_area.h"
+#include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
 #include "shell/lockscreen/lockscreen_keyboard.h"
 #include "shell/lockscreen/lockscreen_login_box.h"
+#include "tests/test_check.h"
 #include "ui/controls/button.h"
+#include "ui/controls/label.h"
 
 #include <functional>
 #include <print>
@@ -26,7 +29,9 @@ namespace {
 
 int main() {
   Node root;
-  LockscreenKeyboard keyboard(root);
+  InputDispatcher input;
+  input.setSceneRoot(&root);
+  LockscreenKeyboard keyboard(root, input);
   std::size_t keyCount = 0;
   std::function<void(Node&)> checkFocus = [&](Node& node) {
     if (auto* button = dynamic_cast<Button*>(&node)) {
@@ -40,6 +45,60 @@ int main() {
   };
   checkFocus(root);
   expect(keyCount > 0, "keyboard constructed focus-tested keys");
+
+  // Exercise the real OSK button callbacks through the same capture boundary as LockSurface.
+  keyboard.show();
+  root.setSize(100, 100);
+  std::vector<Button*> keys;
+  auto placeKeys = [&](auto&& visit, Node& node) -> void {
+    if (!node.visible()) {
+      return;
+    }
+    if (auto* button = dynamic_cast<Button*>(&node)) {
+      for (const auto& child : button->children()) {
+        const auto* label = dynamic_cast<const Label*>(child.get());
+        if (label != nullptr && (label->text() == "q" || label->text() == "⌫" || label->text() == "ENTER")) {
+          button->setPosition(static_cast<float>(keys.size()) * 25.0F, 0);
+          button->setSize(20, 20);
+          button->inputArea()->setSize(20, 20);
+          keys.push_back(button);
+          return;
+        }
+      }
+      button->setVisible(false);
+      return;
+    }
+    for (const auto& child : node.children()) {
+      visit(visit, *child);
+    }
+  };
+  placeKeys(placeKeys, root);
+  TEST_CHECK(keys.size() == 3);
+  std::vector<LockscreenKeyboardAction> keyActions;
+  keyboard.setActionCallback([&keyActions](auto action) { keyActions.push_back(action); });
+  constexpr PointerSource pen{PointerSource::Kind::Tablet};
+  for (std::size_t i = 0; i < keys.size(); ++i) {
+    const float x = static_cast<float>(i) * 25.0F + 5.0F;
+    TEST_CHECK(input.inputAreaAt(x, 5) == keys[i]->inputArea());
+    TEST_CHECK(input.pointerButton(x, 5, BTN_LEFT, true, 10, 1, pen));
+    input.pointerLeave(pen);
+    TEST_CHECK(!input.pointerButton(x, 5, BTN_LEFT, false, 0, 2, pen));
+    TEST_CHECK(keyActions.empty());
+    for (const auto source : {PointerSource{}, PointerSource{PointerSource::Kind::Touch}, pen}) {
+      TEST_CHECK(input.pointerButton(x, 5, BTN_LEFT, true, 11, 3, source));
+      keyboard.hide();
+      keyboard.show();
+      TEST_CHECK(!input.pointerButton(x, 5, BTN_LEFT, false, 0, 4, source));
+      TEST_CHECK(input.pointerButton(x, 5, BTN_LEFT, true, 12, 5, source));
+      keyboard.reset();
+      keyboard.show();
+      TEST_CHECK(!input.pointerButton(x, 5, BTN_LEFT, false, 0, 6, source));
+      TEST_CHECK(keyActions.empty());
+    }
+  }
+  TEST_CHECK(input.pointerButton(5, 5, BTN_LEFT, true, 11, 3, pen));
+  TEST_CHECK(input.pointerButton(5, 5, BTN_LEFT, false, 0, 4, pen));
+  TEST_CHECK(keyActions.size() == 1 && keyActions.front().character == 'q');
 
   LockscreenKeyboardModel model;
   std::vector<LockscreenKeyboardAction> actions;

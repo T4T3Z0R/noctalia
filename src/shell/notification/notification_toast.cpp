@@ -3190,7 +3190,10 @@ bool NotificationToast::onKeyboardEvent(const KeyboardEvent& event) {
 bool NotificationToast::onPointerEvent(const PointerEvent& event) {
   if (event.type == PointerEvent::Type::Button && event.pressed) {
     for (auto& inst : m_instances) {
-      if (inst->surface == nullptr) {
+      if (inst == nullptr || inst->surface == nullptr) {
+        continue;
+      }
+      if (!inst->inputDispatcher.acceptsPointer(event.source)) {
         continue;
       }
       if (event.surface != inst->surface->wlSurface()) {
@@ -3210,39 +3213,60 @@ bool NotificationToast::onPointerEvent(const PointerEvent& event) {
   bool consumed = false;
 
   for (auto& inst : m_instances) {
+    if (inst == nullptr || inst->surface == nullptr) {
+      continue;
+    }
+    const bool onThis = event.targets(inst->surface->wlSurface(), inst->pointerInside);
     switch (event.type) {
     case PointerEvent::Type::Enter:
       if (event.surface == inst->surface->wlSurface()) {
-        inst->pointerInside = true;
-        inst->lastPointerX = static_cast<float>(event.sx);
-        inst->lastPointerY = static_cast<float>(event.sy);
-        inst->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        if (event.source.isMouse()) {
+          inst->pointerInside = true;
+        }
+        if (event.source.isMouse()) {
+          inst->lastPointerX = static_cast<float>(event.sx);
+          inst->lastPointerY = static_cast<float>(event.sy);
+        }
+        inst->inputDispatcher.pointerEnter(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
       }
       break;
+    case PointerEvent::Type::Cancel:
     case PointerEvent::Type::Leave:
       if (event.surface == inst->surface->wlSurface()) {
-        inst->pointerInside = false;
-        resetInstanceHover(*inst, true);
-        clearInlineReplyFocus(*inst);
-        inst->inputDispatcher.pointerLeave();
+        if (event.source.isMouse()) {
+          inst->pointerInside = false;
+          resetInstanceHover(*inst, true);
+          clearInlineReplyFocus(*inst);
+        }
+        inst->inputDispatcher.pointerLeave(event.source);
       }
       break;
     case PointerEvent::Type::Motion:
-      if (inst->pointerInside) {
-        inst->lastPointerX = static_cast<float>(event.sx);
-        inst->lastPointerY = static_cast<float>(event.sy);
-        inst->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+      if (onThis) {
+        if (event.source.isMouse()) {
+          inst->lastPointerX = static_cast<float>(event.sx);
+          inst->lastPointerY = static_cast<float>(event.sy);
+        }
+        inst->inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+        );
       }
       break;
     case PointerEvent::Type::Button:
-      if (inst->pointerInside) {
-        inst->lastPointerX = static_cast<float>(event.sx);
-        inst->lastPointerY = static_cast<float>(event.sy);
+      if (onThis) {
+        if (event.source.isMouse()) {
+          inst->lastPointerX = static_cast<float>(event.sx);
+          inst->lastPointerY = static_cast<float>(event.sy);
+        }
         const bool pressed = event.pressed;
-        inst->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        inst->inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
         inst->inputDispatcher.pointerButton(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-            event.touch
+            event.source
         );
         consumed = true;
       }

@@ -588,13 +588,13 @@ bool DesktopWidgetsHost::onPointerEvent(const PointerEvent& event) {
   }
 
   wl_surface* eventSurface = event.surface;
-  if (eventSurface == nullptr && m_wayland != nullptr) {
+  if (eventSurface == nullptr && event.source.isMouse() && m_wayland != nullptr) {
     eventSurface = m_wayland->lastPointerSurface();
   }
 
   DesktopWidgetInstance* target = nullptr;
   for (auto& instance : m_instances) {
-    if (instance->surface != nullptr && instance->surface->wlSurface() == eventSurface) {
+    if (instance != nullptr && instance->surface != nullptr && instance->surface->wlSurface() == eventSurface) {
       target = instance.get();
       break;
     }
@@ -605,18 +605,23 @@ bool DesktopWidgetsHost::onPointerEvent(const PointerEvent& event) {
 
   switch (event.type) {
   case PointerEvent::Type::Enter:
-    target->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    target->inputDispatcher.pointerEnter(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    target->inputDispatcher.pointerLeave();
+    target->inputDispatcher.pointerLeave(event.source);
     break;
   case PointerEvent::Type::Motion:
-    target->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    target->inputDispatcher.pointerMotion(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     break;
   case PointerEvent::Type::Button:
     target->inputDispatcher.pointerButton(
         static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
-        event.time, event.touch
+        event.time, event.source
     );
     break;
   case PointerEvent::Type::Axis:

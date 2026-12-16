@@ -260,7 +260,12 @@ namespace capture {
     }
     // Stored shapes only reach the compositor on pointer events, so push it explicitly.
     if (m_wayland != nullptr) {
-      m_wayland->setCursorShape(0, shape);
+      auto* surface = m_wayland->lastPointerSurface();
+      if (surface != nullptr && std::ranges::any_of(m_instances, [surface](const auto& instance) {
+            return instance->surface != nullptr && instance->surface->wlSurface() == surface;
+          })) {
+        m_wayland->setCursorShape(m_wayland->pointerEnterSerial(), shape);
+      }
     }
   }
 
@@ -465,6 +470,12 @@ namespace capture {
   }
 
   void ScreenshotRegionOverlay::destroySurfaces() {
+    if (m_dragging) {
+      cancelDrag();
+    }
+    m_dragOutput = nullptr;
+    m_dragButton = 0;
+    m_regionBeforeDrag.reset();
     for (auto& inst : m_instances) {
       if (inst != nullptr) {
         if (inst->backdrop != nullptr && inst->surface != nullptr && m_renderContext != nullptr) {
@@ -476,7 +487,18 @@ namespace capture {
       }
     }
     m_instances.clear();
+  }
+
+  void ScreenshotRegionOverlay::cancelDrag() {
     m_dragging = false;
+    m_dragOutput = nullptr;
+    m_dragButton = 0;
+    m_confirming = m_regionBeforeDrag.has_value();
+    const auto region = std::exchange(m_regionBeforeDrag, {}).value_or(LogicalRect{});
+    m_startGlobalX = region.x;
+    m_startGlobalY = region.y;
+    m_currentGlobalX = static_cast<double>(region.x) + region.width;
+    m_currentGlobalY = static_cast<double>(region.y) + region.height;
   }
 
   void ScreenshotRegionOverlay::prepareFrame(Instance& inst, bool /*needsUpdate*/, bool /*needsLayout*/) {
@@ -542,16 +564,24 @@ namespace capture {
         DeferredCall::callLater([this, picked] { completeFullscreenPick(picked); });
       });
     } else {
-      input->setOnPress([this, output = inst.output](const InputArea::PointerData& data) {
+      input->setOnCancel([this, output = inst.output] {
+        if (m_dragging && m_dragOutput == output) {
+          cancelDrag();
+          updateSelectionVisuals();
+          onModifiersChanged();
+        }
+      });
+      input->setOnPress([this, output = inst.output, instance = &inst](const InputArea::PointerData& data) {
         if (data.button != BTN_LEFT && data.button != BTN_RIGHT) {
           return;
         }
 
         if (!data.pressed) {
-          if (!m_dragging || data.button != m_dragButton) {
+          if (!m_dragging || m_dragOutput != output || data.button != m_dragButton) {
             return;
           }
           m_dragging = false;
+          m_dragOutput = nullptr;
           m_dragButton = 0;
           // completeSelection() tears down surfaces; defer past InputDispatcher::pointerButton.
           DeferredCall::callLater([this] { completeSelection(); });
@@ -587,7 +617,9 @@ namespace capture {
           return;
         }
 
+        m_regionBeforeDrag = m_confirming ? selectionRectIfValid() : std::nullopt;
         m_dragging = true;
+        m_dragOutput = output;
         m_dragButton = data.button;
         m_dragMode = pressMode;
 
@@ -653,7 +685,9 @@ namespace capture {
         }
 
         // Set the gesture cursor on press, without waiting for motion.
-        applyCursorShape(cursorShapeForDragMode(m_dragMode));
+        if (instance->inputDispatcher.pointerCaptured(PointerSource{})) {
+          applyCursorShape(cursorShapeForDragMode(m_dragMode));
+        }
         updateSelectionVisuals();
         for (auto& instance : m_instances) {
           if (instance->surface != nullptr) {
@@ -697,6 +731,9 @@ namespace capture {
           return;
         }
 
+        if (m_dragOutput != output) {
+          return;
+        }
         if (m_dragMode == DragMode::Move) {
           const double deltaX = globalX - m_moveOffsetX;
           const double deltaY = globalY - m_moveOffsetY;
@@ -871,7 +908,7 @@ namespace capture {
       }
     }
 
-    if (target == nullptr) {
+    if (target == nullptr && event.source.isMouse() && event.surface == nullptr) {
       for (auto& inst : m_instances) {
         if (inst != nullptr && inst->pointerInside) {
           target = inst.get();
@@ -890,40 +927,53 @@ namespace capture {
     switch (event.type) {
     case PointerEvent::Type::Enter:
       if (onTarget) {
-        target->pointerInside = true;
-        target->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        if (event.source.isMouse()) {
+          target->pointerInside = true;
+        }
+        target->inputDispatcher.pointerEnter(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
       }
       return onTarget;
+    case PointerEvent::Type::Cancel:
     case PointerEvent::Type::Leave:
-      if (onTarget || target->pointerInside) {
-        target->pointerInside = false;
-        target->inputDispatcher.pointerLeave();
+      if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
+        if (event.source.isMouse()) {
+          target->pointerInside = false;
+        }
+        target->inputDispatcher.pointerLeave(event.source);
       }
-      return onTarget || target->pointerInside;
+      return event.targets(target->surface->wlSurface(), target->pointerInside);
     case PointerEvent::Type::Motion:
       if (onTarget) {
-        target->pointerInside = true;
+        if (event.source.isMouse()) {
+          target->pointerInside = true;
+        }
       }
-      if (onTarget || target->pointerInside) {
-        target->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+      if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
+        target->inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+        );
         return true;
       }
       return false;
     case PointerEvent::Type::Button: {
       if (onTarget) {
-        target->pointerInside = true;
+        if (event.source.isMouse()) {
+          target->pointerInside = true;
+        }
       }
-      if (!onTarget && !target->pointerInside) {
+      if (!event.targets(target->surface->wlSurface(), target->pointerInside)) {
         return false;
       }
       const bool pressed = event.pressed;
       return target->inputDispatcher.pointerButton(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-          event.touch
+          event.source
       );
     }
     case PointerEvent::Type::Axis:
-      if (onTarget || target->pointerInside) {
+      if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
         return target->inputDispatcher.pointerAxis(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
             event.axisDiscrete, event.axisValue120, event.axisLines
@@ -1169,6 +1219,9 @@ namespace capture {
 
   void ScreenshotRegionOverlay::completeSelection() {
     m_dragging = false;
+    m_dragOutput = nullptr;
+    m_dragButton = 0;
+    m_regionBeforeDrag.reset();
     const int globalX0 = static_cast<int>(std::floor(std::min(m_startGlobalX, m_currentGlobalX)));
     const int globalY0 = static_cast<int>(std::floor(std::min(m_startGlobalY, m_currentGlobalY)));
     const int globalX1 = static_cast<int>(std::ceil(std::max(m_startGlobalX, m_currentGlobalX)));

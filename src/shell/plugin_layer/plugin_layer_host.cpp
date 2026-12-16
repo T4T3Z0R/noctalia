@@ -116,7 +116,7 @@ void PluginLayerHost::onConfigReload() {
 
 bool PluginLayerHost::onPointerEvent(const PointerEvent& event) {
   PluginLayer* instance = findInstance(event.surface);
-  if (instance == nullptr && event.surface == nullptr) {
+  if (instance == nullptr && event.surface == nullptr && event.source.isMouse()) {
     // Motion and axis events carry no surface on some compositors; route to the entered layer.
     for (auto& entry : m_entries) {
       for (auto& candidate : entry->instances) {

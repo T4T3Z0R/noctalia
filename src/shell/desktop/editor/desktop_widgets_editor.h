@@ -197,6 +197,7 @@ private:
   void populateGroupInitialStates(const std::string& anchorWidgetId);
   void updateDrag();
   void finishDrag();
+  void cancelDrag();
   void updateLassoVisual(OverlaySurface& surface);
   OverlaySurface* findSurface(wl_surface* surface);
   const OverlaySurface* findSurface(wl_surface* surface) const;

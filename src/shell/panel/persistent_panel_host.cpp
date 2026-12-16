@@ -118,7 +118,7 @@ PersistentPanelHost::Instance* PersistentPanelHost::findInstanceForSurface(wl_su
     return nullptr;
   }
   for (auto& instance : m_instances) {
-    if (instance->surface != nullptr && instance->surface->wlSurface() == surface) {
+    if (instance != nullptr && instance->surface != nullptr && instance->surface->wlSurface() == surface) {
       return instance.get();
     }
   }
@@ -513,7 +513,7 @@ bool PersistentPanelHost::onPointerEvent(const PointerEvent& event) {
     return false;
   }
   Instance* instance = findInstanceForSurface(event.surface);
-  if (instance == nullptr) {
+  if (instance == nullptr && event.source.isMouse() && event.surface == nullptr) {
     // Motion/axis carry no surface on some compositors; route to whichever
     // instance the pointer last entered.
     for (auto& candidate : m_instances) {
@@ -529,30 +529,39 @@ bool PersistentPanelHost::onPointerEvent(const PointerEvent& event) {
 
   switch (event.type) {
   case PointerEvent::Type::Enter:
-    instance->pointerInside = true;
-    instance->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+    if (event.source.isMouse()) {
+      instance->pointerInside = true;
+    }
+    instance->inputDispatcher.pointerEnter(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+    );
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    instance->pointerInside = false;
-    instance->inputDispatcher.pointerLeave();
+    if (event.source.isMouse()) {
+      instance->pointerInside = false;
+    }
+    instance->inputDispatcher.pointerLeave(event.source);
     break;
   case PointerEvent::Type::Motion:
-    if (!instance->pointerInside) {
+    if (event.surface == nullptr && !instance->pointerInside) {
       return false;
     }
-    instance->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+    instance->inputDispatcher.pointerMotion(
+        static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+    );
     break;
   case PointerEvent::Type::Button:
-    if (!instance->pointerInside) {
+    if (event.surface == nullptr && !instance->pointerInside) {
       return false;
     }
     instance->inputDispatcher.pointerButton(
         static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
-        event.time, event.touch
+        event.time, event.source
     );
     break;
   case PointerEvent::Type::Axis:
-    if (!instance->pointerInside) {
+    if (event.surface == nullptr && !instance->pointerInside) {
       return false;
     }
     instance->inputDispatcher.pointerAxis(

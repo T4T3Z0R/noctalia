@@ -138,6 +138,7 @@ Application::Application()
 }
 
 Application::~Application() {
+  m_wayland.setPointerEventCallback({});
   m_compositorPlatform.setOutputPowerChangeCallback({});
   ++m_outputPowerRequestGeneration;
   m_lockScreen.cancelOutputPowerOff();

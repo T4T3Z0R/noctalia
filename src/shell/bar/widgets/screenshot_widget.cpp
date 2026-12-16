@@ -130,7 +130,7 @@ void ScreenshotWidget::create() {
   area->setAcceptedButtons(InputArea::buttonMask({BTN_RIGHT}));
   area->setOnClick([this](const InputArea::PointerData& data) {
     if (!data.pressed && data.button == BTN_RIGHT) {
-      openCaptureMenu();
+      openCaptureMenu(data.serial);
     }
   });
 
@@ -175,7 +175,7 @@ ScreenshotService::OutputOptions ScreenshotWidget::outputOptions() const {
   return ScreenshotService::outputOptionsFromConfig(m_configService.config());
 }
 
-void ScreenshotWidget::openCaptureMenu() {
+void ScreenshotWidget::openCaptureMenu(std::uint32_t pressSerial) {
   if (!m_screenshots.available()) {
     return;
   }
@@ -196,7 +196,7 @@ void ScreenshotWidget::openCaptureMenu() {
       }
   );
 
-  wl_surface* pointerSurface = m_platform.lastPointerSurface();
+  wl_surface* pointerSurface = m_platform.wayland().currentPointingEvent().surface;
   auto* layerSurface = m_platform.layerSurfaceFor(pointerSurface);
   if (layerSurface == nullptr || m_hitArea == nullptr) {
     return;
@@ -247,6 +247,7 @@ void ScreenshotWidget::openCaptureMenu() {
                   .keyboardGrab = m_platform.layerShell().popupKeyboardGrab(pointerSurface),
               },
           .pointerParentSurface = pointerSurface,
+          .inputSerial = pressSerial,
           .placement = menuAnchor.placement,
       }
   );

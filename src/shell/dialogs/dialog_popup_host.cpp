@@ -221,6 +221,7 @@ void DialogPopupHost::destroyPopup() {
   m_pointerInside = false;
   m_parentSurface = nullptr;
   m_inputDispatcher.setTextInputContext(nullptr, nullptr);
+  m_inputDispatcher.pointerLeave();
   m_inputDispatcher.setSceneRoot(nullptr);
   // onSheetClose hook fires before scene tear-down so subclasses can run
   // any sheet-specific cleanup (e.g. FileDialogView::onClose()) while their
@@ -269,16 +270,22 @@ bool DialogPopupHost::onPointerEvent(const PointerEvent& event) {
     return false;
   }
 
-  const bool captured = m_inputDispatcher.pointerCaptured();
+  const bool captured = m_inputDispatcher.pointerCaptured(event.source);
+  const auto mouseEnterSerial = [&] {
+    return event.source.isMouse() && m_wayland->lastPointerSurface() == resolveEventSurface(event)
+        ? m_wayland->pointerEnterSerial()
+        : 0U;
+  };
   float localX = 0.0F;
   float localY = 0.0F;
   const bool mapped = mapPointerEvent(event, localX, localY);
   if (!mapped) {
-    if ((event.type == PointerEvent::Type::Leave && event.surface == m_parentSurface)
-        || (event.type == PointerEvent::Type::Motion && event.surface == m_parentSurface && m_pointerInside)) {
+    if (event.source.isMouse()
+        && event.surface == m_parentSurface
+        && (event.type == PointerEvent::Type::Leave || (event.type == PointerEvent::Type::Motion && m_pointerInside))) {
       m_pointerInside = false;
       if (!captured) {
-        m_inputDispatcher.pointerLeave();
+        m_inputDispatcher.pointerLeave(event.source);
       }
       markDirtyTail();
     }
@@ -287,38 +294,45 @@ bool DialogPopupHost::onPointerEvent(const PointerEvent& event) {
 
   switch (event.type) {
   case PointerEvent::Type::Enter:
-    m_pointerInside = true;
-    m_inputDispatcher.pointerEnter(localX, localY, event.serial);
+    if (event.source.isMouse()) {
+      m_pointerInside = true;
+    }
+    m_inputDispatcher.pointerEnter(localX, localY, event.serial, event.source);
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    m_pointerInside = false;
-    if (!captured) {
-      m_inputDispatcher.pointerLeave();
+    if (event.source.isMouse()) {
+      m_pointerInside = false;
+    }
+    if (event.type == PointerEvent::Type::Cancel || !event.source.isMouse() || !captured) {
+      m_inputDispatcher.pointerLeave(event.source);
     }
     break;
   case PointerEvent::Type::Motion:
-    if (!captured && !m_pointerInside) {
+    if (event.source.isMouse() && !captured && !m_pointerInside) {
       m_pointerInside = true;
-      m_inputDispatcher.pointerEnter(localX, localY, event.serial);
+      m_inputDispatcher.pointerEnter(localX, localY, mouseEnterSerial(), event.source);
     } else {
-      m_inputDispatcher.pointerMotion(localX, localY, event.serial);
+      m_inputDispatcher.pointerMotion(localX, localY, mouseEnterSerial(), event.source);
     }
     break;
   case PointerEvent::Type::Button:
-    if (!captured && !m_pointerInside) {
+    if (event.source.isMouse() && !captured && !m_pointerInside) {
       m_pointerInside = true;
-      m_inputDispatcher.pointerEnter(localX, localY, event.serial);
+      m_inputDispatcher.pointerEnter(localX, localY, mouseEnterSerial(), event.source);
     } else {
-      m_inputDispatcher.pointerMotion(localX, localY, event.serial);
+      m_inputDispatcher.pointerMotion(localX, localY, mouseEnterSerial(), event.source);
     }
-    m_inputDispatcher.pointerButton(localX, localY, event.button, event.pressed, event.serial, event.time, event.touch);
+    m_inputDispatcher.pointerButton(
+        localX, localY, event.button, event.pressed, event.serial, event.time, event.source
+    );
     break;
   case PointerEvent::Type::Axis:
-    if (!captured && !m_pointerInside) {
+    if (event.source.isMouse() && !captured && !m_pointerInside) {
       m_pointerInside = true;
-      m_inputDispatcher.pointerEnter(localX, localY, event.serial);
+      m_inputDispatcher.pointerEnter(localX, localY, mouseEnterSerial(), event.source);
     } else {
-      m_inputDispatcher.pointerMotion(localX, localY, event.serial);
+      m_inputDispatcher.pointerMotion(localX, localY, mouseEnterSerial(), event.source);
     }
     m_inputDispatcher.pointerAxis(
         localX, localY, event.axis, event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120,
@@ -547,7 +561,7 @@ bool DialogPopupHost::mapPointerEvent(const PointerEvent& event, float& localX, 
     return false;
   }
 
-  if (m_inputDispatcher.pointerCaptured() && event.type != PointerEvent::Type::Leave) {
+  if (m_inputDispatcher.pointerCaptured(event.source) && event.type != PointerEvent::Type::Leave) {
     if (ownsSurface(eventSurface)) {
       localX = static_cast<float>(event.sx);
       localY = static_cast<float>(event.sy);
@@ -573,18 +587,18 @@ bool DialogPopupHost::mapPointerEvent(const PointerEvent& event, float& localX, 
   localX = static_cast<float>(event.sx) - static_cast<float>(m_surface->configuredX());
   localY = static_cast<float>(event.sy) - static_cast<float>(m_surface->configuredY());
 
-  if (event.type == PointerEvent::Type::Leave) {
-    return m_pointerInside || m_inputDispatcher.pointerCaptured();
+  if (event.type == PointerEvent::Type::Leave || event.type == PointerEvent::Type::Cancel) {
+    return (event.source.isMouse() && m_pointerInside) || m_inputDispatcher.pointerCaptured(event.source);
   }
 
   const float left = m_chrome.contentX();
   const float top = m_chrome.contentY();
   const float right = m_chrome.contentRight();
   const float bottom = m_chrome.contentBottom();
-  if (m_inputDispatcher.pointerCaptured()) {
+  if (m_inputDispatcher.pointerCaptured(event.source)) {
     return true;
   }
-  if (event.type == PointerEvent::Type::Button && m_pointerInside) {
+  if (event.type == PointerEvent::Type::Button && event.source.isMouse() && m_pointerInside) {
     return true;
   }
   return localX >= left && localY >= top && localX < right && localY < bottom;
@@ -600,7 +614,7 @@ void DialogPopupHost::syncPointerStateFromCurrentPosition() {
   synthetic.surface = m_wayland->lastPointerSurface();
   synthetic.sx = m_wayland->lastPointerX();
   synthetic.sy = m_wayland->lastPointerY();
-  synthetic.serial = m_wayland->lastInputSerial();
+  synthetic.serial = m_wayland->pointerEnterSerial();
 
   float localX = 0.0F;
   float localY = 0.0F;
@@ -619,7 +633,10 @@ bool DialogPopupHost::ownsSurface(wl_surface* surface) const noexcept {
 
 wl_surface* DialogPopupHost::resolveEventSurface(const PointerEvent& event) const noexcept {
   wl_surface* eventSurface = event.surface;
-  if (eventSurface == nullptr && event.type == PointerEvent::Type::Motion && m_wayland != nullptr) {
+  if (eventSurface == nullptr
+      && event.source.isMouse()
+      && event.type == PointerEvent::Type::Motion
+      && m_wayland != nullptr) {
     eventSurface = m_wayland->lastPointerSurface();
   }
   return eventSurface;

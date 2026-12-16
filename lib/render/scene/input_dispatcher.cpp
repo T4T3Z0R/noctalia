@@ -75,12 +75,7 @@ void InputDispatcher::setSceneRoot(Node* root) {
   if (root != m_sceneRoot) {
     cancelPointerCapture();
     if (m_hoveredArea != nullptr) {
-      auto* old = m_hoveredArea;
-      old->dispatchLeave();
-      m_hoveredArea = nullptr;
-      if (m_hoverChangeCallback) {
-        m_hoverChangeCallback(old, nullptr);
-      }
+      clearHover();
       updateCursor(m_lastSerial);
     }
   }
@@ -91,8 +86,8 @@ void InputDispatcher::setSceneRoot(Node* root) {
   }
 
   m_sceneRoot = root;
-  if (m_sceneRoot != nullptr && m_hasPointerPosition) {
-    updateHover(m_lastPointerX, m_lastPointerY, m_lastSerial);
+  if (m_sceneRoot != nullptr) {
+    syncPointerHover();
   }
 }
 
@@ -121,44 +116,60 @@ void InputDispatcher::setTextInputContext(
   syncTextInputFocus();
 }
 
-void InputDispatcher::pointerEnter(float x, float y, std::uint32_t serial) {
-  m_lastSerial = serial;
-  m_lastPointerX = x;
-  m_lastPointerY = y;
-  m_hasPointerPosition = true;
-  m_axisGestureArea = nullptr;
-  updateHover(x, y, serial);
+void InputDispatcher::pointerEnter(float x, float y, std::uint32_t serial, PointerSource source) {
+  if (source.isMouse()) {
+    m_lastSerial = serial;
+    m_axisGestureArea = nullptr;
+  }
+  pointerMotion(x, y, serial, source);
 }
 
-void InputDispatcher::pointerLeave() {
-  m_touchGesture = {};
-  cancelPointerCapture();
-  m_hasPointerPosition = false;
-  if (m_hoveredArea != nullptr) {
-    auto* old = m_hoveredArea;
+void InputDispatcher::clearHover() {
+  if (auto* old = std::exchange(m_hoveredArea, nullptr)) {
     old->dispatchLeave();
-    m_hoveredArea = nullptr;
     if (m_hoverChangeCallback) {
       m_hoverChangeCallback(old, nullptr);
     }
   }
-  // Restore the default cursor while the enter serial is still valid.
-  // Some compositors such as Hyprland keep the last wp_cursor_shape until the client clears it.
-  updateCursor(m_lastSerial);
 }
 
-void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial) {
-  if (serial != 0) {
-    m_lastSerial = serial;
-  }
-  // Pointer movement ends the scroll gesture: the next axis event hit-tests at the new position.
-  // Hosts that replay the current position before each axis event must not end it.
-  if (!m_hasPointerPosition || x != m_lastPointerX || y != m_lastPointerY) {
+void InputDispatcher::pointerLeave(PointerSource source) {
+  const bool owned = pointerCaptured(source) || (source.isTouch() && m_touchGesture.pending);
+  if (source.isMouse()) {
+    m_hasPointerPosition = false;
     m_axisGestureArea = nullptr;
   }
-  m_lastPointerX = x;
-  m_lastPointerY = y;
-  m_hasPointerPosition = true;
+  if (owned) {
+    cancelPointerCapture();
+  }
+  if (m_hoverSource == source) {
+    clearHover();
+  }
+  if (source.isMouse()) {
+    updateCursor(m_lastSerial);
+    m_lastSerial = 0;
+  } else if (owned) {
+    syncPointerHover();
+  }
+}
+
+void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial, PointerSource source) {
+  if (source.isMouse()) {
+    if (m_lastSerial == 0) {
+      m_lastSerial = serial;
+    }
+    // Replaying a stationary mouse position before an axis event keeps its scroll target.
+    if (!m_hasPointerPosition || x != m_lastPointerX || y != m_lastPointerY) {
+      m_axisGestureArea = nullptr;
+    }
+    m_lastPointerX = x;
+    m_lastPointerY = y;
+    m_hasPointerPosition = true;
+  }
+  pruneDetachedAreas();
+  if (!acceptsPointer(source)) {
+    return;
+  }
 
   if (m_touchGesture.pending) {
     const float dx = x - m_touchGesture.pressX;
@@ -172,6 +183,8 @@ void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial) {
     auto gesture = std::exchange(m_touchGesture, {});
     if (area != nullptr) {
       m_capturedArea = area;
+      m_captureSource = source;
+      m_captureButton = gesture.button;
       trackArea(area);
       float localX = 0.0F;
       float localY = 0.0F;
@@ -180,54 +193,60 @@ void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial) {
           localX, localY, gesture.button, true, gesture.pressX, gesture.pressY, gesture.serial, gesture.time
       );
     } else {
-      pointerButton(gesture.pressX, gesture.pressY, gesture.button, true, gesture.serial, gesture.time, false);
+      dispatchPointerButton(
+          gesture.pressX, gesture.pressY, gesture.button, true, gesture.serial, gesture.time, source, false
+      );
     }
   }
 
-  updateHover(x, y, m_lastSerial);
+  if (pointerCaptured(source) || source.isMouse() || !m_hasPointerPosition) {
+    if (!pointerCaptured()) {
+      m_hoverSource = source;
+    }
+    updateHover(x, y, source.isMouse() ? m_lastSerial : 0);
+  }
 }
 
 bool InputDispatcher::pointerButton(
-    float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time, bool touch
+    float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time, PointerSource source
 ) {
-  if (m_touchGesture.pending && pressed) {
-    m_touchGesture = {};
-  } else if (m_touchGesture.pending && button == m_touchGesture.button) {
+  return dispatchPointerButton(x, y, button, pressed, serial, time, source, source.isTouch());
+}
+
+bool InputDispatcher::dispatchPointerButton(
+    float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time,
+    PointerSource source, bool deferTouchScroll
+) {
+  pruneDetachedAreas();
+  if (m_cancelingPointerCapture || !acceptsPointer(source)) {
+    return true;
+  }
+  if (m_touchGesture.pending) {
+    if (pressed || button != m_touchGesture.button) {
+      return true;
+    }
     auto gesture = std::exchange(m_touchGesture, {});
-    pointerButton(gesture.pressX, gesture.pressY, gesture.button, true, gesture.serial, gesture.time, false);
+    dispatchPointerButton(gesture.pressX, gesture.pressY, button, true, gesture.serial, gesture.time, source, false);
   }
-  if (serial != 0) {
-    m_lastSerial = serial;
-  }
-  m_lastPointerX = x;
-  m_lastPointerY = y;
-  m_hasPointerPosition = true;
-  if (pressed) {
-    m_axisGestureArea = nullptr;
+  if ((pressed && pointerCaptured()) || (!pressed && (!pointerCaptured() || button != m_captureButton))) {
+    return false;
   }
 
-  pruneDetachedAreas();
+  if (source.isMouse()) {
+    m_lastPointerX = x;
+    m_lastPointerY = y;
+    m_hasPointerPosition = true;
+    if (pressed) {
+      m_axisGestureArea = nullptr;
+    }
+  }
 
   InputArea* target = m_capturedArea;
-  if (target == nullptr) {
-    if (pressed) {
-      target = inputAreaAcceptingButton(findInputAreaAt(x, y), button);
-    }
-    if (target == nullptr) {
-      target = inputAreaAcceptingButton(m_hoveredArea, button);
-    }
-  }
-
-  // Press with no target: subtree may have been rebuilt (same global coords, new InputArea*).
-  if (target == nullptr && m_capturedArea == nullptr && pressed && m_hasPointerPosition) {
-    updateHover(x, y, m_lastSerial);
+  if (pressed) {
     target = inputAreaAcceptingButton(findInputAreaAt(x, y), button);
-    if (target == nullptr) {
-      target = inputAreaAcceptingButton(m_hoveredArea, button);
-    }
   }
 
-  if (touch && pressed && target != nullptr) {
+  if (deferTouchScroll && pressed && target != nullptr) {
     InputArea* verticalArea = nullptr;
     InputArea* horizontalArea = nullptr;
     for (Node* node = target->parent(); node != nullptr; node = node->parent()) {
@@ -252,9 +271,11 @@ bool InputDispatcher::pointerButton(
           .button = button,
           .serial = serial,
           .time = time,
+          .pressArea = target,
           .verticalArea = verticalArea,
           .horizontalArea = horizontalArea,
       };
+      trackArea(target);
       if (verticalArea != nullptr) {
         trackArea(verticalArea);
       }
@@ -270,11 +291,7 @@ bool InputDispatcher::pointerButton(
       if (target != m_focusedArea && m_focusedArea != nullptr && target->focusable()) {
         setFocus(nullptr);
         pruneDetachedAreas();
-        updateHover(x, y, m_lastSerial);
         target = inputAreaAcceptingButton(findInputAreaAt(x, y), button);
-        if (target == nullptr) {
-          target = inputAreaAcceptingButton(m_hoveredArea, button);
-        }
         if (target == nullptr) {
           return false;
         }
@@ -287,31 +304,29 @@ bool InputDispatcher::pointerButton(
     float localX = 0.0F;
     float localY = 0.0F;
     Node::mapFromScene(target, x, y, localX, localY);
-    // Register capture before dispatchPress.
     if (pressed) {
       m_capturedArea = target;
+      m_captureSource = source;
+      m_captureButton = button;
       trackArea(target);
-    }
-    target->dispatchPress(localX, localY, button, pressed, x, y, serial, time);
-    if (pressed) {
-      if (m_capturedArea == nullptr) {
-        updateHover(x, y, m_lastSerial);
-      }
     } else {
       m_capturedArea = nullptr;
-      updateHover(x, y, m_lastSerial);
-      // Pointer clicks on switches and buttons should not leave keyboard focus behind.
-      // Settings rebuilds restore stashed focus and can land on the wrong control.
-      if (m_focusedArea == target && target->textInputClient() == nullptr && !target->retainsFocusOnPointerRelease()) {
-        setFocus(nullptr);
+    }
+    target->dispatchPress(localX, localY, button, pressed, x, y, serial, time);
+    if (m_capturedArea == nullptr) {
+      if (m_hasPointerPosition) {
+        syncPointerHover();
+      } else if (!pressed) {
+        pointerMotion(x, y, 0, source);
       }
     }
+    if (!pressed
+        && m_focusedArea == target
+        && target->textInputClient() == nullptr
+        && !target->retainsFocusOnPointerRelease()) {
+      setFocus(nullptr);
+    }
     return true;
-  }
-
-  // Release lost its capture (e.g. onClick rebuilt the scene); restore hover without mis-delivering the release.
-  if (!pressed && m_capturedArea == nullptr && m_hasPointerPosition) {
-    updateHover(x, y, m_lastSerial);
   }
 
   if (pressed) {
@@ -321,9 +336,10 @@ bool InputDispatcher::pointerButton(
 }
 
 void InputDispatcher::syncPointerHover() {
-  if (!m_hasPointerPosition || m_capturedArea != nullptr) {
+  if (!m_hasPointerPosition || m_capturedArea != nullptr || m_touchGesture.pending) {
     return;
   }
+  m_hoverSource = {};
   updateHover(m_lastPointerX, m_lastPointerY, m_lastSerial);
 }
 
@@ -332,6 +348,9 @@ bool InputDispatcher::pointerAxis(
     std::int32_t value120, float lines, std::uint32_t axisGestureSerial
 ) {
   pruneDetachedAreas();
+  if (!acceptsPointer({})) {
+    return true;
+  }
   const auto now = std::chrono::steady_clock::now();
   // A pause longer than the gesture gap ends the scroll gesture: the next axis event hit-tests
   // afresh.
@@ -381,6 +400,28 @@ bool InputDispatcher::pointerAxis(
 void InputDispatcher::cancelPointerCapture() {
   m_touchGesture = {};
   m_axisGestureArea = nullptr;
+  cancelCapturedArea();
+}
+
+void InputDispatcher::cancelPointerCaptureUnder(const Node& subtree) {
+  if (nodeAttachedToRoot(m_touchGesture.pressArea, &subtree)
+      || nodeAttachedToRoot(m_touchGesture.verticalArea, &subtree)
+      || nodeAttachedToRoot(m_touchGesture.horizontalArea, &subtree)) {
+    m_touchGesture = {};
+  }
+  if (nodeAttachedToRoot(m_axisGestureArea, &subtree)) {
+    m_axisGestureArea = nullptr;
+  }
+  if (nodeAttachedToRoot(m_capturedArea, &subtree)) {
+    cancelCapturedArea();
+  }
+  if (nodeAttachedToRoot(m_hoveredArea, &subtree)) {
+    clearHover();
+    updateCursor(m_hasPointerPosition ? m_lastSerial : 0);
+  }
+}
+
+void InputDispatcher::cancelCapturedArea() {
   if (m_capturedArea == nullptr || m_cancelingPointerCapture) {
     return;
   }
@@ -388,7 +429,7 @@ void InputDispatcher::cancelPointerCapture() {
   m_capturedArea->dispatchCancel();
   m_capturedArea = nullptr;
   m_cancelingPointerCapture = false;
-  updateCursor(m_lastSerial);
+  updateCursor(m_hasPointerPosition ? m_lastSerial : 0);
 }
 
 InputArea* InputDispatcher::firstTabFocusUnder(Node* subtree) const {
@@ -618,7 +659,7 @@ InputArea* InputDispatcher::findInputAreaAt(float x, float y) {
 void InputDispatcher::updateHover(float x, float y, std::uint32_t serial) {
   pruneDetachedAreas();
 
-  // While a button is held, all motion goes to the captured area; hover stays frozen.
+  // Callers only forward the capture owner's motion while hover is frozen.
   if (m_capturedArea != nullptr) {
     float localX = 0.0F;
     float localY = 0.0F;
@@ -696,6 +737,9 @@ void InputDispatcher::trackArea(InputArea* area) {
     if (m_capturedArea == a) {
       m_capturedArea = nullptr;
     }
+    if (m_touchGesture.pressArea == a) {
+      m_touchGesture.pressArea = nullptr;
+    }
     if (m_touchGesture.verticalArea == a) {
       m_touchGesture.verticalArea = nullptr;
     }
@@ -742,13 +786,13 @@ void InputDispatcher::syncTextInputFocus() {
 }
 
 void InputDispatcher::updateCursor(std::uint32_t serial) {
-  if (!m_cursorShapeCallback) {
+  if (!m_cursorShapeCallback || serial == 0) {
     return;
   }
 
   std::uint32_t shape = 1; // Default arrow
 
-  InputArea* cursorAuthority = m_capturedArea != nullptr ? m_capturedArea : m_hoveredArea;
+  InputArea* cursorAuthority = pointerCaptured({}) ? m_capturedArea : m_hoverSource.isMouse() ? m_hoveredArea : nullptr;
   if (cursorAuthority != nullptr) {
     auto areaShape = cursorAuthority->cursorShape();
     if (areaShape != 0) {

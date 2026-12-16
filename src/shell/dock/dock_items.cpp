@@ -801,6 +801,17 @@ namespace shell::dock {
           resetDockItemDragState(*instPtr);
         }
       });
+      areaNode->setOnCancel([instPtr, clickContext, itemIndex] {
+        if (instPtr->drag.sourceIndex != itemIndex) {
+          return;
+        }
+        if ((instPtr->drag.active || instPtr->drag.armed) && clickContext->callbacks.endDrag) {
+          clickContext->callbacks.endDrag(*instPtr, false);
+          instPtr->suppressItemClick = false;
+        } else {
+          resetDockItemDragState(*instPtr);
+        }
+      });
       areaNode->setOnMotion([instPtr, clickContext, itemIndex, itemPinned](const InputArea::PointerData& d) {
         if (!itemPinned || instPtr->drag.sourceIndex != itemIndex) {
           return;
@@ -823,7 +834,7 @@ namespace shell::dock {
       areaNode->setOnClick([action = std::move(action), instPtr, clickContext](const InputArea::PointerData& d) {
         if (d.button == BTN_RIGHT) {
           if (clickContext->callbacks.openItemMenu) {
-            clickContext->callbacks.openItemMenu(*instPtr, action);
+            clickContext->callbacks.openItemMenu(*instPtr, action, d.serial);
           }
           return;
         }

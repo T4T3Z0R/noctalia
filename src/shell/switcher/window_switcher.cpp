@@ -1659,51 +1659,65 @@ bool WindowSwitcher::onPointerEvent(const PointerEvent& event) {
   switch (event.type) {
   case PointerEvent::Type::Enter:
     if (onTarget) {
-      target->pointerInside = true;
-      target->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+      if (event.source.isMouse()) {
+        target->pointerInside = true;
+      }
+      target->inputDispatcher.pointerEnter(
+          static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+      );
     }
     return onTarget;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
-    if (onTarget || target->pointerInside) {
-      target->pointerInside = false;
-      target->inputDispatcher.pointerLeave();
+    if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
+      if (event.source.isMouse()) {
+        target->pointerInside = false;
+      }
+      target->inputDispatcher.pointerLeave(event.source);
     }
-    return onTarget || target->pointerInside;
+    return event.targets(target->surface->wlSurface(), target->pointerInside);
   case PointerEvent::Type::Motion:
     if (onTarget) {
-      target->pointerInside = true;
+      if (event.source.isMouse()) {
+        target->pointerInside = true;
+      }
     }
-    if (onTarget || target->pointerInside) {
-      target->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+    if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
+      target->inputDispatcher.pointerMotion(
+          static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source
+      );
       return true;
     }
     return false;
   case PointerEvent::Type::Button: {
     const bool pressed = event.pressed;
     if (onTarget) {
-      target->pointerInside = true;
+      if (event.source.isMouse()) {
+        target->pointerInside = true;
+      }
     }
-    if (!onTarget && !target->pointerInside) {
+    if (!event.targets(target->surface->wlSurface(), target->pointerInside)) {
       if (pressed) {
         hide();
         return true;
       }
       return false;
     }
+    auto* area = target->inputDispatcher.inputAreaAt(static_cast<float>(event.sx), static_cast<float>(event.sy));
     if (pressed
         && onTarget
-        && (target->inputDispatcher.hoveredArea() == nullptr
-            || target->inputDispatcher.hoveredArea() == target->input)) {
+        && target->inputDispatcher.acceptsPointer(event.source)
+        && (area == nullptr || area == target->input)) {
       hide();
       return true;
     }
     return target->inputDispatcher.pointerButton(
         static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-        event.touch
+        event.source
     );
   }
   case PointerEvent::Type::Axis:
-    if (onTarget || target->pointerInside) {
+    if (event.targets(target->surface->wlSurface(), target->pointerInside)) {
       return target->inputDispatcher.pointerAxis(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
           event.axisDiscrete, event.axisValue120, event.axisLines

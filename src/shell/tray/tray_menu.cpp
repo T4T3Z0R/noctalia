@@ -267,7 +267,28 @@ void TrayMenu::onTrayChanged() {
   }
 }
 
-void TrayMenu::toggleForItem(const std::string& itemId, float contentScale) {
+std::function<void()> TrayMenu::toggleAction(const std::string& itemId, float contentScale, std::uint32_t pressSerial) {
+  if (m_wayland == nullptr || pressSerial == 0) {
+    return {};
+  }
+  const auto initiating = m_wayland->currentPointingEvent();
+  if (initiating.type != PointerEvent::Type::Button || initiating.pressed || initiating.surface == nullptr) {
+    return {};
+  }
+  return [this, itemId, contentScale, initiating, pressSerial] {
+    if (m_wayland->canUsePointingRelease(initiating)
+        && m_wayland->extension<LayerShell>().layerSurfaceFor(initiating.surface) != nullptr
+        && m_wayland->outputForSurface(initiating.surface) != nullptr
+        && m_tray != nullptr
+        && m_tray->itemUsesDBusMenu(itemId)) {
+      toggleForItem(itemId, contentScale, initiating, pressSerial);
+    }
+  };
+}
+
+void TrayMenu::toggleForItem(
+    const std::string& itemId, float contentScale, const PointerEvent& pointing, std::uint32_t pressSerial
+) {
   if (itemId.empty()) {
     close();
     return;
@@ -301,7 +322,7 @@ void TrayMenu::toggleForItem(const std::string& itemId, float contentScale) {
   refreshEntries();
 
   m_visible = true;
-  ensureSurface();
+  ensureSurface(pointing, pressSerial);
   if (m_instance == nullptr || m_instance->surface == nullptr) {
     close();
     return;
@@ -378,48 +399,66 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
       continue;
     }
     auto* sub = level.instance.get();
+    if (event.type == PointerEvent::Type::Button
+        && event.pressed
+        && !sub->inputDispatcher.acceptsPointer(event.source)) {
+      return true;
+    }
     const bool onSub = (event.surface != nullptr && event.surface == sub->wlSurface);
     bool subConsumed = false;
 
     switch (event.type) {
     case PointerEvent::Type::Enter:
       if (onSub) {
-        sub->pointerInside = true;
-        sub->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+        if (event.source.isMouse()) {
+          sub->pointerInside = true;
+        }
+        sub->inputDispatcher.pointerEnter(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+        );
       }
       break;
+    case PointerEvent::Type::Cancel:
     case PointerEvent::Type::Leave:
       if (onSub) {
-        sub->pointerInside = false;
-        sub->inputDispatcher.pointerLeave();
+        if (event.source.isMouse()) {
+          sub->pointerInside = false;
+        }
+        sub->inputDispatcher.pointerLeave(event.source);
       }
       break;
     case PointerEvent::Type::Motion:
-      if (onSub || sub->pointerInside) {
+      if (event.targets(sub->wlSurface, sub->pointerInside)) {
         if (onSub) {
-          sub->pointerInside = true;
+          if (event.source.isMouse()) {
+            sub->pointerInside = true;
+          }
         }
-        sub->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+        sub->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
         subConsumed = true;
       }
       break;
     case PointerEvent::Type::Button:
-      if (onSub || sub->pointerInside) {
+      if (event.targets(sub->wlSurface, sub->pointerInside)) {
         if (onSub) {
-          sub->pointerInside = true;
+          if (event.source.isMouse()) {
+            sub->pointerInside = true;
+          }
         }
         const bool pressed = event.pressed;
         sub->inputDispatcher.pointerButton(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-            event.touch
+            event.source
         );
         subConsumed = true;
       }
       break;
     case PointerEvent::Type::Axis:
-      if (onSub || sub->pointerInside) {
+      if (event.targets(sub->wlSurface, sub->pointerInside)) {
         if (onSub) {
-          sub->pointerInside = true;
+          if (event.source.isMouse()) {
+            sub->pointerInside = true;
+          }
         }
         subConsumed = sub->inputDispatcher.pointerAxis(
             static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
@@ -451,34 +490,45 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
   switch (event.type) {
   case PointerEvent::Type::Enter:
     if (onThisSurface) {
-      inst->pointerInside = true;
-      inst->inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+      if (event.source.isMouse()) {
+        inst->pointerInside = true;
+      }
+      inst->inputDispatcher.pointerEnter(
+          static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial, event.source
+      );
     }
     break;
+  case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave:
     if (onThisSurface) {
-      inst->pointerInside = false;
-      inst->inputDispatcher.pointerLeave();
+      if (event.source.isMouse()) {
+        inst->pointerInside = false;
+      }
+      inst->inputDispatcher.pointerLeave(event.source);
     }
     break;
   case PointerEvent::Type::Motion:
-    if (onThisSurface || inst->pointerInside) {
+    if (event.targets(inst->wlSurface, inst->pointerInside)) {
       if (onThisSurface) {
-        inst->pointerInside = true;
+        if (event.source.isMouse()) {
+          inst->pointerInside = true;
+        }
       }
-      inst->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0);
+      inst->inputDispatcher.pointerMotion(static_cast<float>(event.sx), static_cast<float>(event.sy), 0, event.source);
       consumed = true;
     }
     break;
   case PointerEvent::Type::Button:
-    if (onThisSurface || inst->pointerInside) {
+    if (event.targets(inst->wlSurface, inst->pointerInside)) {
       if (onThisSurface) {
-        inst->pointerInside = true;
+        if (event.source.isMouse()) {
+          inst->pointerInside = true;
+        }
       }
       const bool pressed = event.pressed;
       inst->inputDispatcher.pointerButton(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, pressed, event.serial, event.time,
-          event.touch
+          event.source
       );
       consumed = true;
       if (!m_visible || m_instance == nullptr) {
@@ -487,9 +537,11 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
     }
     break;
   case PointerEvent::Type::Axis:
-    if (onThisSurface || inst->pointerInside) {
+    if (event.targets(inst->wlSurface, inst->pointerInside)) {
       if (onThisSurface) {
-        inst->pointerInside = true;
+        if (event.source.isMouse()) {
+          inst->pointerInside = true;
+        }
       }
       consumed = inst->inputDispatcher.pointerAxis(
           static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
@@ -509,7 +561,10 @@ bool TrayMenu::onPointerEvent(const PointerEvent& event) {
     }
   }
 
-  if (event.type == PointerEvent::Type::Button && event.pressed && !consumed) {
+  if (event.type == PointerEvent::Type::Button
+      && event.pressed
+      && !consumed
+      && inst->inputDispatcher.acceptsPointer(event.source)) {
     close();
   }
   return consumed;
@@ -666,7 +721,7 @@ float TrayMenu::contentScale() const noexcept { return std::max(0.1F, m_contentS
 
 float TrayMenu::menuWidth() const noexcept { return kMenuWidth * contentScale(); }
 
-void TrayMenu::ensureSurface() {
+void TrayMenu::ensureSurface(const PointerEvent& pointing, std::uint32_t pressSerial) {
   if (m_instance != nullptr) {
     return;
   }
@@ -674,25 +729,20 @@ void TrayMenu::ensureSurface() {
     return;
   }
 
-  wl_surface* parentWlSurface = m_wayland->lastPointerSurface();
+  wl_surface* parentWlSurface = pointing.surface;
   auto* parentLayerSurface = m_wayland->extension<LayerShell>().layerSurfaceFor(parentWlSurface);
-  wl_output* output = m_wayland->lastPointerOutput();
-  const std::uint32_t serial = m_wayland->lastInputSerial();
+  wl_output* output = m_wayland->outputForSurface(parentWlSurface);
 
-  if (parentLayerSurface == nullptr || output == nullptr || serial == 0) {
+  if (parentLayerSurface == nullptr || output == nullptr) {
     kLog.debug(
-        "tray menu: missing popup anchor context (parent={}, output={}, serial={})", parentLayerSurface != nullptr,
-        output != nullptr, serial
+        "tray menu: missing popup anchor context (parent={}, output={})", parentLayerSurface != nullptr,
+        output != nullptr
     );
     return;
   }
 
-  int anchorX = 0;
-  int anchorY = 0;
-  if (m_wayland->hasPointerPosition()) {
-    anchorX = static_cast<int>(m_wayland->lastPointerX());
-    anchorY = static_cast<int>(m_wayland->lastPointerY());
-  }
+  auto anchorX = static_cast<int>(pointing.sx);
+  auto anchorY = static_cast<int>(pointing.sy);
 
   auto inst = std::make_unique<MenuInstance>();
   inst->output = output;
@@ -737,7 +787,7 @@ void TrayMenu::ensureSurface() {
       .constraintAdjustment = kPopupConstraintAdjust,
       .offsetX = placement.offsetX,
       .offsetY = placement.offsetY,
-      .serial = serial,
+      .serial = pressSerial,
       .grab = !useFocusGrab,
   };
   popup_chrome::applyToConfig(popupConfig, chrome, placement.chromeAttachment);

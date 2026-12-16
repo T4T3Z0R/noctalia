@@ -1,14 +1,18 @@
 #pragma once
 
 #include "core/input/key_modifiers.h"
+#include "core/input/pointer_source.h"
+#include "core/timer_manager.h"
 
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct wl_array;
@@ -31,7 +35,7 @@ struct xkb_keymap;
 struct xkb_state;
 
 struct PointerEvent {
-  enum class Type : std::uint8_t { Enter, Leave, Motion, Button, Axis };
+  enum class Type : std::uint8_t { Enter, Leave, Motion, Button, Axis, Cancel };
   Type type;
   std::uint32_t serial = 0;
   wl_surface* surface = nullptr;
@@ -47,7 +51,12 @@ struct PointerEvent {
   std::int32_t axisValue120 = 0;
   float axisLines = 0.0F;
   std::uint32_t axisGestureSerial = 0;
-  bool touch = false;
+  PointerSource source;
+
+  // Only mouse paths can use the legacy inside-surface fallback.
+  bool targets(wl_surface* target, bool mouseInside = false) const noexcept {
+    return surface != nullptr ? surface == target : source.isMouse() && mouseInside;
+  }
 };
 
 struct KeyboardEvent {
@@ -67,6 +76,7 @@ public:
     Pointer,
     Keyboard,
     Touch,
+    Tablet,
   };
 
   struct LockKeysState {
@@ -95,7 +105,7 @@ public:
   // Fired when the effective xkb layout name changes (group switch or new keymap).
   void setKeyboardLayoutChangeCallback(KeyboardLayoutChangeCallback callback);
   void setCursorShape(std::uint32_t serial, std::uint32_t shape);
-  void forgetSurface(wl_surface* surface) noexcept;
+  void forgetSurface(wl_surface* surface, bool cancelCapture = true);
   void cleanup();
 
   std::uint32_t lastSerial() const noexcept { return m_lastSerial; }
@@ -175,6 +185,10 @@ public:
   bool hasPointerPosition() const noexcept { return m_hasPointerPosition; }
   double lastPointerX() const noexcept { return m_lastPointerX; }
   double lastPointerY() const noexcept { return m_lastPointerY; }
+  std::uint32_t pointerEnterSerial() const noexcept { return m_pointerEnterSerial; }
+  PointerEvent currentPointingEvent() const noexcept;
+  bool canUsePointingRelease(const PointerEvent& release) const noexcept;
+  wl_surface* activationInputSurface() const noexcept;
   std::string currentLayoutName() const;
   std::vector<std::string> layoutNames() const;
   LockKeysState lockKeysState() const;
@@ -187,21 +201,54 @@ public:
 
 private:
   struct TabletToolState {
+    zwp_tablet_v2* tablet = nullptr;
     wl_surface* surface = nullptr;
     double x = 0.0;
     double y = 0.0;
-    std::uint32_t serial = 0;
+    std::uint32_t proximitySerial = 0;
+    std::uint32_t downSerial = 0;
     bool hasPosition = false;
-    bool pendingEnter = false;
     bool tipDown = false;
+    bool pendingDown = false;
+    bool leaving = false;
+    std::optional<std::pair<double, double>> framedPosition;
+    Timer finalFrameTimeout;
     std::vector<PointerEvent> pendingEvents;
   };
 
   void bindTabletSeat();
-  void queueTabletEnter(TabletToolState& state);
+  void queueTabletDown(TabletToolState& state, zwp_tablet_tool_v2* tool);
+  void awaitTabletFrame(TabletToolState& state, zwp_tablet_tool_v2* tool);
+  void cancelTabletTool(zwp_tablet_tool_v2* tool, TabletToolState& state, bool cancelCapture = true);
+  void releaseTabletSeat();
+  void releasePointer();
+  void releaseTouch();
+  void releaseKeyboard();
+  void clearMouseFocus();
+  void cancelMouse();
+  void cancelTouch();
+  void dispatchTabletCancel(zwp_tablet_tool_v2* tool, wl_surface* surface);
+  void dispatchPointerEvent(const PointerEvent& event);
+  void clearPointingSource(PointerSource source, wl_surface* surface = nullptr);
+  void discardFrameEvents(wl_surface* surface, std::optional<PointerSource> source = std::nullopt);
   void bumpUserActivity() noexcept;
 
   using SteadyClock = std::chrono::steady_clock;
+
+  // An input callback can re-enter Wayland dispatch. Keep each active batch
+  // reachable so teardown can invalidate even events detached from the pending queues.
+  struct PointingFrame {
+    PointingFrame(PointingFrame*& active, std::vector<PointerEvent>& pending, PointerSource source);
+    ~PointingFrame();
+    PointingFrame(const PointingFrame&) = delete;
+    PointingFrame& operator=(const PointingFrame&) = delete;
+
+    PointingFrame*& active;
+    PointingFrame* previous;
+    std::vector<PointerEvent> events;
+    PointerSource source;
+  };
+  PointingFrame* m_activePointingFrame = nullptr;
 
   // Pointer
   wl_pointer* m_pointer = nullptr;
@@ -221,6 +268,7 @@ private:
   std::array<AxisDetent, 2> m_pendingAxisDetents{};
   std::array<std::uint32_t, 2> m_axisGestureSerial{};
   wl_surface* m_lastPointerSurface = nullptr;
+  wl_surface* m_dispatchedPointerSurface = nullptr;
   std::uint32_t m_pointerEnterSerial = 0;
   std::uint32_t m_lastCursorShape = 0;
   std::uint32_t m_lastCursorShapeSerial = 0;
@@ -233,6 +281,9 @@ private:
   wl_touch* m_touch = nullptr;
   std::int32_t m_activeTouchId = -1;
   wl_surface* m_touchSurface = nullptr;
+  wl_surface* m_dispatchedTouchSurface = nullptr;
+  double m_touchX = 0.0;
+  double m_touchY = 0.0;
   std::vector<PointerEvent> m_pendingTouchEvents;
 
   // tablet-v2
@@ -243,6 +294,10 @@ private:
 
   wl_seat* m_seat = nullptr;
   std::uint32_t m_lastSerial = 0;
+  PointerEvent m_currentPointingEvent{};
+  PointerSource m_lastSerialSource;
+  wl_surface* m_lastSerialSurface = nullptr;
+  bool m_lastSerialIsKeyboard = false;
   InputSource m_lastInputSource = InputSource::None;
 
   // Keyboard

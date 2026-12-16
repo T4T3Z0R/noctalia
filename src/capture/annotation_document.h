@@ -78,7 +78,7 @@ namespace capture {
     void beginInteraction();
     void discardInteraction();
     bool interactionOpen() const noexcept { return m_interactionOpen; }
-    void endInteraction() noexcept { m_interactionOpen = false; }
+    void endInteraction() noexcept;
 
     Annotation& push(Annotation annotation);
     Annotation* active();

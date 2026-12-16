@@ -59,7 +59,7 @@ struct TrayMenuEntry {
 class TrayService {
 public:
   using ChangeCallback = std::function<void()>;
-  using MenuToggleCallback = std::function<void(const std::string&, float)>;
+  using MenuToggleActionFactory = std::function<std::function<void()>(const std::string&, float, std::uint32_t)>;
   // Called with the Activate reply; true when the item does not implement Activate.
   using ActivateReplyCallback = std::function<void(bool unknownMethod)>;
 
@@ -70,8 +70,9 @@ public:
 
   void start();
   void setChangeCallback(ChangeCallback callback);
-  void setMenuToggleCallback(MenuToggleCallback callback);
-  void requestMenuToggle(const std::string& itemId, float contentScale = 1.0F) const;
+  void setMenuToggleActionFactory(MenuToggleActionFactory factory);
+  std::function<void()>
+  menuToggleAction(const std::string& itemId, float contentScale, std::uint32_t pressSerial) const;
   std::size_t itemCount() const noexcept;
   std::vector<TrayItemInfo> items() const;
   bool itemUsesDBusMenu(const std::string& itemId) const;
@@ -169,5 +170,5 @@ private:
   bool m_externalWatcherConnected = false;
   bool m_started = false;
   ChangeCallback m_changeCallback;
-  MenuToggleCallback m_menuToggleCallback;
+  MenuToggleActionFactory m_menuToggleActionFactory;
 };
