@@ -3912,8 +3912,7 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
       targetInstance->pointerInside = false;
       updateAccordionExpansion(*targetInstance, nullptr);
       updateWidgetPeek(*targetInstance, nullptr);
-      const bool suppressAutoHide =
-          m_autoHideSuppressionCallback && m_autoHideSuppressionCallback(*targetInstance);
+      const bool suppressAutoHide = m_autoHideSuppressionCallback && m_autoHideSuppressionCallback(*targetInstance);
       if (barPointerHideAllowed(*targetInstance) && !suppressAutoHide) {
         startHideFadeOut(*targetInstance);
       }
