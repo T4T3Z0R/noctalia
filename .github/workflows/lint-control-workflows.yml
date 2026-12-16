@@ -387,3 +387,5 @@ jobs:
           echo "PASS: Four-file review inventory verified."
           echo "PASS: Review manifest and member checksums verified."
           echo "PASS: Review evidence bound to exact qualification run."
+
+# Temporary R05 qualification retry after Actions interruption.
