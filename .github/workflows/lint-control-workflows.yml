@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - 'fix/**'
+      - 'feature/redesign-r05-control'
     paths:
       - '.github/workflows/**'
       - '.github/scripts/**'
@@ -54,6 +55,7 @@ jobs:
           actionlint -color \
             .github/workflows/update-custom.yml \
             .github/workflows/lint-control-workflows.yml \
+            .github/workflows/build-arch-package.yml \
             .github/workflows/ci.yml
 
       - name: Validate automation helpers
