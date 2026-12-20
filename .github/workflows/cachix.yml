@@ -12,6 +12,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   cache:
     strategy:
@@ -29,6 +32,7 @@ jobs:
       - run: nix build .#default --fallback
 
   push:
+    if: ${{ github.repository == 'noctalia-dev/noctalia' }}
     needs: cache
     runs-on: ubuntu-latest
     permissions:

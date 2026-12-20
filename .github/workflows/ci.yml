@@ -18,17 +18,21 @@ jobs:
     name: clang-format
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       # Arch's rolling `clang` package is the pinned major; the guard fails loudly when Arch moves on.
       - name: Install tools
         run: |
-          pacman -Syu --noconfirm --needed git just clang python
+          pacman -Syu --noconfirm --needed git just clang python python-yaml
+          pacman -Q
           clang-format --version | grep -q 'version 23\.' || { clang-format --version; echo "error: expected clang-format 23" >&2; exit 1; }
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+
+      - name: Verify source workflow identity
+        run: python3 -I -B .github/tests/test_source_workflow_identity.py
 
       - name: Check formatting
         run: just format-code-check
@@ -40,11 +44,12 @@ jobs:
     name: docs format
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       - name: Install tools
         run: |
           pacman -Syu --noconfirm --needed git just nodejs npm
+          pacman -Q
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -57,7 +62,7 @@ jobs:
     name: Build (debug)
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       - &arch-deps
         name: Install dependencies
@@ -75,6 +80,7 @@ jobs:
             md4c tomlplusplus libical \
             nlohmann-json stb \
             jemalloc just clang
+          pacman -Q
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -112,7 +118,7 @@ jobs:
     name: clang-tidy
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       - *arch-deps
 
