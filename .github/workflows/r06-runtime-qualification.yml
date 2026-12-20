@@ -41,7 +41,7 @@ jobs:
           path: r06-format.patch
 
   native:
-    name: Supplemental native (${{ matrix.mode }})
+    name: Cumulative native (${{ matrix.mode }})
     needs: format
     runs-on: ubuntu-latest
 
@@ -99,7 +99,7 @@ jobs:
           clang-tidy --version | grep 'version 23\.'
           su builduser -c "cd '$GITHUB_WORKSPACE' && just lint"
 
-      - name: Build supplemental targets
+      - name: Build complete native targets
         id: build_targets
         if: matrix.mode != 'lint'
         env:
@@ -111,28 +111,26 @@ jobs:
           su builduser -c "cd '$GITHUB_WORKSPACE' && \
             meson setup '$BUILD_DIR' --buildtype=debug -Dcpp_std=c++23 \
               -Db_sanitize='$SANITIZERS' -Dtests=enabled -Djemalloc='$JEMALLOC' && \
-            meson compile -C '$BUILD_DIR' -j '$BUILD_JOBS' \
-              annotation_document_test annotation_raster_test annotation_view_test \
-              brightness_service_test plugin_lifecycle_test ui_tree_reconciler_test \
-              upower_charge_limit_test upower_device_catalog_test upower_charge_limit_integration_test \
-              tray_identifier_test tray_theme_path_index_test tray_signal_sender_integration_test \
-              tray_registration_integration_test"
+            meson compile -C '$BUILD_DIR' -j '$BUILD_JOBS'"
 
-      - name: Supplemental tests
+      - name: Complete native test suite
         if: matrix.mode != 'lint'
         env:
           BUILD_DIR: build-${{ matrix.mode }}
         run: |
           su builduser -c "cd '$GITHUB_WORKSPACE' && \
             UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-            meson test -C '$BUILD_DIR' --no-rebuild --print-errorlogs --num-processes 2 \
-              annotation_document annotation_raster annotation_view \
-              brightness_service plugin_lifecycle ui_tree_reconciler \
-              upower_charge_limit upower_device_catalog upower_charge_limit_integration \
-              tray_identifier tray_theme_path_index tray_signal_sender_integration \
-              tray_registration_default_integration tray_registration_ayatana_integration tray_registration_both_integration \
-              tray_discovery_default_integration tray_discovery_ayatana_integration tray_discovery_both_integration \
-              tray_external-watcher_default_integration tray_external-watcher_ayatana_integration tray_external-watcher_both_integration"
+            meson test -C '$BUILD_DIR' --no-rebuild --print-errorlogs --num-processes 2"
+
+      - name: Repeat plugin lifecycle qualification
+        if: ${{ !cancelled() && matrix.mode != 'lint' && steps.build_targets.outcome == 'success' }}
+        env:
+          BUILD_DIR: build-${{ matrix.mode }}
+        run: |
+          su builduser -c "cd '$GITHUB_WORKSPACE' && \
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+            meson test -C '$BUILD_DIR' --no-rebuild --print-errorlogs --num-processes 1 \
+              --repeat 5 --logbase plugin-repeat plugin_lifecycle"
 
       - name: Repeat tray lifetime qualification
         if: ${{ !cancelled() && matrix.mode == 'asan' && steps.build_targets.outcome == 'success' }}

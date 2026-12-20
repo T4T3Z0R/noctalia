@@ -302,11 +302,11 @@ int main() {
           modulePluginDir / "modules/ungated.luau",
           "local M = {}\n"
           "local SAMPLE_GAP = 4\n"
-          "local buf = buffer.create(65536)\n"
+          "local buf = buffer.create(16384)\n"
           "function M.pass()\n"
           "  local o = 0\n"
           "  local acc = 0.0\n"
-          "  while o < 65536 do\n"
+          "  while o < 16384 do\n"
           "    buffer.writef32(buf, o, buffer.readf32(buf, o) * 1.0000001)\n"
           "    buffer.writef32(buf, o + 4, buffer.readf32(buf, o + 4) * 1.0000001)\n"
           "    buffer.writef32(buf, o + 8, buffer.readf32(buf, o + 8) * 1.0000001)\n"
@@ -450,11 +450,11 @@ int main() {
         "local fast = require('./modules/ungated.luau')\n"
         "noctalia.state.set('module_G_is_env', gated.sameEnv)\n"
         "noctalia.state.set('module_G_shadow_visible', gated.shadowVisible)\n"
-        "local buf = buffer.create(65536)\n"
+        "local buf = buffer.create(16384)\n"
         "local function pass()\n"
         "  local o = 0\n"
         "  local acc = 0.0\n"
-        "  while o < 65536 do\n"
+        "  while o < 16384 do\n"
         "    buffer.writef32(buf, o, buffer.readf32(buf, o) * 1.0000001)\n"
         "    buffer.writef32(buf, o + 4, buffer.readf32(buf, o + 4) * 1.0000001)\n"
         "    buffer.writef32(buf, o + 8, buffer.readf32(buf, o + 8) * 1.0000001)\n"
@@ -463,13 +463,17 @@ int main() {
         "  end\n"
         "  return acc\n"
         "end\n"
-        // Size the work against this machine so the chunk stays well inside its CPU budget
-        // and a module on the slow path still finishes the script: the ratio, not the
-        // absolute time, is what the test checks.
+        // Calibrate both paths and keep the three timed rounds inside the load budget,
+        // including under sanitizers or when a module loses its fast global paths.
+        // The ratio, not absolute throughput, is what the test checks.
         "local calibrateAt = os.clock()\n"
         "pass()\n"
-        "local perPass = math.max(os.clock() - calibrateAt, 1e-9)\n"
-        "local passes = math.clamp(math.floor(0.004 / perPass), 1, 200)\n"
+        "local entryPass = os.clock() - calibrateAt\n"
+        "calibrateAt = os.clock()\n"
+        "fast.pass()\n"
+        "local modulePass = os.clock() - calibrateAt\n"
+        "local perPass = math.max(entryPass, modulePass, 1e-9)\n"
+        "local passes = math.clamp(math.floor(0.001 / perPass), 1, 200)\n"
         "local entryBest, moduleBest = 1e9, 1e9\n"
         "local agree = true\n"
         "for _ = 1, 3 do\n"
@@ -503,6 +507,7 @@ int main() {
       }
     }
     // A ratio out of range means a required module paid a metatable lookup per global read.
+    std::fprintf(stderr, "module/entry speed ratio: %.3f\n", ratio);
     TEST_CHECK(ratio > 0.0 && ratio < 2.5);
   }
 
