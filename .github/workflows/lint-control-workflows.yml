@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 10
 
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
 
     steps:
       - name: Install workflow validation tools
@@ -35,6 +35,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git actionlint shellcheck python python-yaml jq
+          pacman -Q
 
       - name: Checkout workflow definitions
         id: checkout
@@ -54,7 +55,8 @@ jobs:
           actionlint -color \
             .github/workflows/update-custom.yml \
             .github/workflows/lint-control-workflows.yml \
-            .github/workflows/ci.yml
+            .github/workflows/ci.yml \
+            .github/workflows/build-arch-package.yml
 
       - name: Validate automation helpers
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.checkout.outcome == 'success' }}

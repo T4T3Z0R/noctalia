@@ -163,6 +163,20 @@ import sys
 args = sys.argv[1:]
 real = os.environ["FIXTURE_REAL_GIT"]
 
+if args[:3] == ["ls-remote", "--exit-code", "--refs"] and args[-1] == "refs/heads/main":
+    race = os.environ.get("FIXTURE_RACE", "")
+    remote = os.environ["FIXTURE_REMOTE"]
+    if race == "control" or (
+        race == "control-after-retention"
+        and subprocess.run(
+            [real, "-C", remote, "show-ref", "--verify", "--quiet", os.environ["FIXTURE_ARCHIVE"]],
+        ).returncode == 0
+    ):
+        subprocess.run(
+            [real, "-C", remote, "update-ref", "refs/heads/main", os.environ["FIXTURE_OTHER"]],
+            check=True,
+        )
+
 if args and args[0] == "push":
     race = os.environ.get("FIXTURE_RACE", "")
     refspec = args[2] if len(args) > 2 else ""
@@ -267,6 +281,7 @@ os.execv(real, [real, *args])
         "FIXTURE_REMOTE": str(remote),
         "FIXTURE_UPSTREAM": str(upstream),
         "FIXTURE_OTHER": other,
+        "FIXTURE_ARCHIVE": archive_ref,
         "GITHUB_REPOSITORY": "T4T3Z0R/noctalia",
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_SHA": git(ROOT, "rev-parse", "HEAD"),
@@ -288,6 +303,7 @@ os.execv(real, [real, *args])
         return None
 
     def reset_remote():
+        git(remote, "update-ref", "refs/heads/main", latest)
         git(remote, "update-ref", production_ref, old)
         git(remote, "update-ref", "-d", archive_ref)
 
@@ -395,6 +411,17 @@ os.execv(real, [real, *args])
         scratch = root / label
         scratch.mkdir()
 
+        # A disposable control checkout provides the real admitted main SHA
+        # without importing the project's history into the transport fixture.
+        control = scratch / "control"
+        control.mkdir()
+        git(control, "init", "--template=")
+        git(control, "fetch", "--no-tags", str(seed), latest)
+        git(control, "checkout", "--detach", "FETCH_HEAD")
+        scripts = control / ".github/scripts"
+        scripts.mkdir(parents=True)
+        shutil.copyfile(ROOT / ".github/scripts/authenticated-git.sh", scripts / "authenticated-git.sh")
+
         destination = scratch / "promotion-receiver"
         destination.mkdir()
 
@@ -427,6 +454,8 @@ os.execv(real, [real, *args])
         environment.update({
             "RUNNER_TEMP": str(scratch),
             "GITHUB_STEP_SUMMARY": str(summary),
+            "GITHUB_WORKSPACE": str(control),
+            "GITHUB_SHA": latest,
             "CUSTOM_GIT_TOKEN": "synthetic-noncredential",
             "CUSTOM_GIT_ROLE": "promotion",
             "EXPECTED_CUSTOM_SHA": old,
@@ -436,7 +465,7 @@ os.execv(real, [real, *args])
 
         return execute(
             ["bash", "-c", promotion],
-            ROOT,
+            control,
             environment,
         )
 
@@ -521,9 +550,26 @@ os.execv(real, [real, *args])
     print("PASS: Real production lease rejects concurrent mutation.")
     print("PASS: Verified rollback archive survives failed promotion.")
 
+    reset_remote()
+    result = run_promotion("promotion-stale-control", race="control")
+    assert result.returncode != 0
+    assert "Control main changed after run admission." in result.stderr
+    assert read_ref(production_ref) == old
+    assert read_ref(archive_ref) is None
+    print("PASS: Stale control main blocks retention and promotion.")
+
+    reset_remote()
+    result = run_promotion("promotion-stale-after-retention", race="control-after-retention")
+    assert result.returncode != 0
+    assert "Control main changed after run admission." in result.stderr
+    assert read_ref(production_ref) == old
+    assert read_ref(archive_ref) == old
+    print("PASS: Control advance after retention blocks promotion, preserves archive.")
+
     marker_ref = "refs/heads/automation/upstream-tablet-detected"
 
     def run_marker(label, observed, race=""):
+        git(remote, "update-ref", "refs/heads/main", latest)
         scratch = root / label
         scratch.mkdir()
 
@@ -690,6 +736,14 @@ os.execv(real, [real, *args])
     )
 
     print("PASS: Post-push marker identity mismatch fails closed.")
+
+    git(remote, "update-ref", marker_ref, base)
+    prepared, published, _ = run_marker("marker-stale-control", base, race="control")
+    assert prepared.returncode == 0, prepared.stderr
+    assert published.returncode != 0
+    assert "Control main changed after run admission." in published.stderr
+    assert read_ref(marker_ref) == base
+    print("PASS: Stale control main blocks marker replacement.")
 
     assert read_ref(production_ref) == old
     assert read_ref(archive_ref) is None

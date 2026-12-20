@@ -1,10 +1,9 @@
 name: Validate Noctalia custom source
 
 on:
+  # Promotion already requires isolated validation of the exact candidate.
+  # Keep an independent on-demand source check for diagnosis and manual changes.
   workflow_dispatch:
-  push:
-    branches:
-      - custom
 
 permissions:
   contents: read
@@ -19,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
 
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
 
     defaults:
       run:
@@ -42,7 +41,10 @@ jobs:
             libqalculate libxml2 \
             md4c tomlplusplus libical \
             nlohmann-json stb \
-            jemalloc just clang clang22
+            jemalloc just clang
+          pacman -Q
+          clang-format --version | grep -E 'version 23[.]'
+          clang-tidy --version | grep -E 'version 23[.]'
 
       - name: Checkout source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -62,11 +64,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          mapfile -d '' files < <(
-            find src tests \( -name '*.cpp' -o -name '*.h' \) -print0
-          )
-
-          /usr/lib/llvm22/bin/clang-format --dry-run -Werror "${files[@]}"
+          su builduser -c "
+            set -euo pipefail
+            cd '$GITHUB_WORKSPACE'
+            find src lib tests -type f \( -name '*.cpp' -o -name '*.h' \) -print0 |
+              xargs -0 -r clang-format --dry-run -Werror
+          "
 
       - name: Build, test, and lint source
         run: |

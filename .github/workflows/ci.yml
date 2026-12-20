@@ -26,11 +26,13 @@ jobs:
     name: clang-format
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       - name: Install tools
         run: |
           pacman -Syu --noconfirm --needed git clang
+          pacman -Q
+          clang-format --version | grep -E 'version 23[.]'
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -38,14 +40,15 @@ jobs:
 
       - name: Check formatting
         run: |
-          mapfile -d '' files < <(find src \( -name '*.cpp' -o -name '*.h' \) -print0)
-          clang-format --dry-run -Werror "${files[@]}"
+          set -euo pipefail
+          find src lib tests -type f \( -name '*.cpp' -o -name '*.h' \) -print0 |
+            xargs -0 -r clang-format --dry-run -Werror
 
   build:
     name: Build (debug)
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
       - name: Install dependencies
         run: |
@@ -62,6 +65,8 @@ jobs:
             md4c tomlplusplus libical \
             nlohmann-json stb \
             jemalloc just clang
+          pacman -Q
+          clang-tidy --version | grep -E 'version 23[.]'
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

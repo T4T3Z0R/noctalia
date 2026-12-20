@@ -40,6 +40,13 @@ if args == ["remote", "get-url", "--push", "--all", "origin"]:
     print(os.environ["TEST_DESTINATION"])
     sys.exit(0)
 
+if args[:3] == ["ls-remote", "--exit-code", "--refs"]:
+    assert args[3:] == [os.environ["TEST_DESTINATION"], "refs/heads/main"]
+    assert "GIT_CONFIG_COUNT" not in os.environ
+    assert os.environ["GIT_TERMINAL_PROMPT"] == "0"
+    print(os.environ.get("TEST_CONTROL_RECORD", os.environ["GITHUB_SHA"] + "\trefs/heads/main"))
+    sys.exit(int(os.environ.get("TEST_CONTROL_STATUS", "0")))
+
 with open(os.environ["TEST_RECEIPT"], "w") as output:
     json.dump({
         "args": args,
@@ -67,6 +74,7 @@ sys.exit(int(os.environ.get("TEST_GIT_STATUS", "0")))
         "CUSTOM_GIT_ROLE": "marker",
         "GITHUB_REPOSITORY": "T4T3Z0R/noctalia",
         "GITHUB_REF": "refs/heads/main",
+        "GITHUB_SHA": "c" * 40,
         "TEST_DESTINATION":
             "https://github.com/T4T3Z0R/noctalia.git",
         "TEST_RECEIPT": str(receipt),
@@ -202,6 +210,28 @@ sys.exit(int(os.environ.get("TEST_GIT_STATUS", "0")))
         assert not receipt.exists()
 
     print("PASS: Incorrect and multiple push destinations rejected.")
+
+    for role, ref, expected in (
+        ("marker", marker_ref, ""),
+        ("promotion", promotion_ref, previous),
+        ("retention", f"refs/heads/archive/custom-{revision}", ""),
+    ):
+        for invalid_control in (
+            {"GITHUB_SHA": ""},
+            {"GITHUB_SHA": "not-a-revision"},
+            {"TEST_CONTROL_RECORD": "d" * 40 + "\trefs/heads/main"},
+            {"TEST_CONTROL_RECORD": ""},
+            {"TEST_CONTROL_RECORD": ("c" * 40 + "\trefs/heads/main\n") * 2},
+            {"TEST_CONTROL_STATUS": "2"},
+        ):
+            result = invoke(push_command(ref, expected), {
+                "CUSTOM_GIT_ROLE": role, **invalid_control,
+            })
+            assert result.returncode != 0, (role, invalid_control)
+            assert not receipt.exists()
+
+    print("PASS: All roles reject stale, malformed or unavailable control identity.")
+
 
     for unsupported in (
         "authenticated_git fetch origin",

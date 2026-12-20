@@ -131,10 +131,15 @@ with tempfile.TemporaryDirectory() as temporary:
     git(source, "config", "user.email", "test@example.invalid")
 
     (source / "src").mkdir()
+    (source / "lib").mkdir()
     (source / "tests").mkdir()
 
     (source / "src/main.cpp").write_text(
         "int main() { return 0; }\n"
+    )
+
+    (source / "lib/library.cpp").write_text(
+        "int library() { return 0; }\n"
     )
 
     (source / "tests/test.cpp").write_text(
@@ -229,6 +234,12 @@ lint:
 
     failure_sha = git(source, "rev-parse", "HEAD")
 
+    # A malformed library source must fail before the candidate build runs.
+    (source / "lib/library.cpp").write_text("int  library( ){return 0;}\n")
+    git(source, "add", "lib/library.cpp")
+    git(source, "commit", "-m", "Library formatting failure fixture")
+    format_failure_sha = git(source, "rev-parse", "HEAD")
+
     def prepare_receiver(name, revision):
         receiver = root / name
         receiver.mkdir(mode=0o700)
@@ -306,6 +317,16 @@ lint:
     assert inventory() == baseline
 
     print("PASS: Failed validation propagated and resources removed.")
+
+    bad_format = prepare_receiver("bad-format-receiver", format_failure_sha)
+    result = execute(["bash", DRIVER, bad_format, format_failure_sha], ROOT, environment)
+    replay_untrusted_log(result)
+    assert result.returncode != 0
+    assert "lib/library.cpp" in result.stdout
+    assert "ISOLATION_FIXTURE_PASSED" not in result.stdout
+    assert "INTENTIONAL_BUILD_FAILURE" not in result.stdout
+    assert inventory() == baseline
+    print("PASS: Library formatting failure blocks execution and cleans up.")
 
     result = execute(
         ["bash", DRIVER, successful, failure_sha],

@@ -117,6 +117,9 @@ docker build \
     --tag "$image" \
     "$scratch/context"
 
+# Record the exact built image and installed toolchain before candidate execution.
+docker image inspect --format '{{.Id}}' "$image"
+
 # Export the verified Git objects without checking out
 # candidate files on the Actions runner.
 git -C "$repository" \
@@ -142,6 +145,9 @@ docker run --rm \
     --mount "type=volume,source=$volume,target=/source" \
     "$image" -c '
         set -euo pipefail
+        pacman -Q
+        clang-format --version | grep -E "version 23[.]"
+        clang-tidy --version | grep -E "version 23[.]"
         chown 20000:20000 /source
         chmod 700 /source
     '
@@ -216,7 +222,7 @@ docker run \
         list="$(mktemp)"
         trap "rm -f -- \"$list\"" EXIT
 
-        find src tests \
+        find src lib tests \
             \( -name "*.cpp" -o -name "*.h" \) \
             -type f -print0 > "$list"
 
@@ -224,7 +230,7 @@ docker run \
 
         (( ${#files[@]} > 0 ))
 
-        /usr/lib/llvm22/bin/clang-format \
+        clang-format \
             --dry-run -Werror "${files[@]}"
 
         just build

@@ -129,6 +129,27 @@ authenticated_git() {
             ;;
     esac
 
+    # An older approved run must not write under superseded control policy.
+    # Read the exact push destination without exporting the write credential.
+    # This narrows the race window; the target lease is still required.
+    if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "::error::Invalid control revision." >&2
+        return 1
+    fi
+
+    local control_record expected_control
+    expected_control="${GITHUB_SHA}"$'\t'"refs/heads/main"
+    control_record="$(GIT_TERMINAL_PROMPT=0 command git ls-remote \
+        --exit-code --refs "$destination" refs/heads/main)" || {
+        echo "::error::Unable to verify live control revision." >&2
+        return 1
+    }
+
+    if [[ "$control_record" != "$expected_control" ]]; then
+        echo "::error::Control main changed after run admission." >&2
+        return 1
+    fi
+
     authorization="$(
         printf 'x-access-token:%s' "$CUSTOM_GIT_TOKEN" | base64 -w0
     )" || return 1
