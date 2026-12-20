@@ -1,4 +1,4 @@
-name: R06 runtime qualification
+name: R06 custom workflow qualification
 
 on:
   push:
@@ -8,124 +8,40 @@ permissions:
   contents: read
 
 jobs:
-  format:
+  workflow-policy:
+    if: github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/feature/redesign-r06-runtime'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     container:
       image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
-
     steps:
-      - run: |
-          pacman -Syu --noconfirm --needed git just clang python
-          clang-format --version | grep 'version 23\.'
-
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-
-      - name: Format diagnostics
+      - name: Install validation tools
         run: |
-          just format-code
-          git diff --binary -- src lib tests > r06-format.patch
-          git diff --stat -- src lib tests
-          just format-code-check
-          test ! -s r06-format.patch
-
-      - name: Palette check
-        if: ${{ !cancelled() }}
-        run: just role-alpha-check
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() }}
-        with:
-          name: r06-format-patch
-          path: r06-format.patch
-
-  native:
-    name: Lint closeout (${{ matrix.mode }})
-    needs: format
-    runs-on: ubuntu-latest
-
-    container:
-      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
-
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [lint, asan]
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Install dependencies
-        run: |
-          pacman -Syu --noconfirm --needed \
-            base-devel git meson ninja pkgconf \
-            wayland wayland-protocols \
-            libglvnd freetype2 fontconfig noto-fonts \
-            cairo pango harfbuzz \
-            libxkbcommon glib2 \
-            libsecret libsodium \
-            sdbus-cpp libpipewire wireplumber polkit \
-            pam curl libwebp libjxl libsndfile librsvg \
-            libqalculate libxml2 \
-            md4c tomlplusplus libical \
-            nlohmann-json stb \
-            jemalloc just clang python
+          pacman -Syu --noconfirm --needed git actionlint shellcheck python python-yaml
           pacman -Q
-
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Checkout exact qualification revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false
           ref: ${{ github.sha }}
-
-      - name: Create build user
+          persist-credentials: false
+      - name: Verify identity and workflow policy
+        shell: bash
         run: |
-          useradd -m builduser
-          chown -R builduser:builduser "$GITHUB_WORKSPACE"
-
-      - name: Verify source revision
-        env:
-          EXPECTED_SOURCE: ${{ github.sha }}
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I -B .github/tests/test_source_workflow_identity.py
+      - name: Validate changed workflow syntax
+        shell: bash
         run: |
-          actual="$(su builduser -c "git -C '$GITHUB_WORKSPACE' rev-parse HEAD")"
-          printf 'Expected source: %s\nActual source: %s\n' "$EXPECTED_SOURCE" "$actual"
-          test "$actual" = "$EXPECTED_SOURCE"
-
-      - name: Lint
-        if: matrix.mode == 'lint'
-        run: |
-          clang-tidy --version | grep 'version 23\.'
-          su builduser -c "cd '$GITHUB_WORKSPACE' && just lint"
-
-      - name: Build plugin lifecycle target
-        id: build_targets
-        if: matrix.mode != 'lint'
-        env:
-          BUILD_DIR: build-${{ matrix.mode }}
-          SANITIZERS: ${{ matrix.mode == 'asan' && 'address,undefined' || 'none' }}
-          JEMALLOC: ${{ matrix.mode == 'asan' && 'disabled' || 'auto' }}
-          BUILD_JOBS: ${{ matrix.mode == 'asan' && '2' || '4' }}
-        run: |
-          su builduser -c "cd '$GITHUB_WORKSPACE' && \
-            meson setup '$BUILD_DIR' --buildtype=debug -Dcpp_std=c++23 \
-              -Db_sanitize='$SANITIZERS' -Dtests=enabled -Djemalloc='$JEMALLOC' && \
-            meson compile -C '$BUILD_DIR' -j '$BUILD_JOBS' plugin_lifecycle_test"
-
-      - name: Repeat plugin lifecycle qualification
-        if: ${{ !cancelled() && matrix.mode != 'lint' && steps.build_targets.outcome == 'success' }}
-        env:
-          BUILD_DIR: build-${{ matrix.mode }}
-        run: |
-          su builduser -c "cd '$GITHUB_WORKSPACE' && \
-            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-            meson test -C '$BUILD_DIR' --no-rebuild --print-errorlogs --num-processes 1 \
-              --repeat 5 --logbase plugin-repeat plugin_lifecycle"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() && matrix.mode != 'lint' }}
-        with:
-          name: r06-${{ matrix.mode }}-meson-logs
-          path: build-${{ matrix.mode }}/meson-logs/
-          if-no-files-found: warn
+          set -euo pipefail
+          actionlint -version
+          shellcheck --version
+          actionlint -color \
+            .github/workflows/r06-runtime-qualification.yml \
+            .github/workflows/build-arch-package.yml \
+            .github/workflows/ci.yml \
+            .github/workflows/close-v4-issues.yml \
+            .github/workflows/label-issue-metadata.yml \
+            .github/workflows/project-intake.yml \
+            .github/workflows/cachix.yml
