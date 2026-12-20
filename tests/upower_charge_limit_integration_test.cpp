@@ -29,11 +29,11 @@ namespace {
   public:
     FakeBattery(
         sdbus::IConnection& connection, std::string path, std::string nativePath, std::string model, bool powerSupply,
-        bool registerChargeMethod, bool unregisterBeforeFirstIntrospection
+        bool registerChargeMethod, bool unregisterBeforeFirstIntrospection, std::function<void()>& afterDispatch
     )
         : connection(connection), path(std::move(path)), nativePath(std::move(nativePath)), model(std::move(model)),
           powerSupply(powerSupply), chargeMethodRegistered(registerChargeMethod),
-          unregisterBeforeFirstIntrospection(unregisterBeforeFirstIntrospection) {
+          unregisterBeforeFirstIntrospection(unregisterBeforeFirstIntrospection), afterDispatch(afterDispatch) {
       registerObject();
     }
 
@@ -70,7 +70,8 @@ namespace {
                   supported = thresholdSupported;
                 }
                 if (shouldUnregister) {
-                  object->unregister();
+                  // The property callback must finish before its vtable is removed.
+                  afterDispatch = [this] { object->unregister(); };
                 }
                 return supported;
               }),
@@ -190,6 +191,7 @@ namespace {
     int enabledReads = 0;
     int percentageReads = 0;
     std::vector<sdbus::Result<>> pendingResults;
+    std::function<void()>& afterDispatch;
     std::unique_ptr<sdbus::IObject> object;
   };
 
@@ -210,10 +212,24 @@ namespace {
               sdbus::registerProperty("OnBattery").withGetter([] { return false; })
           )
           .forInterface(kManagerInterface);
-      connection->enterEventLoopAsync();
+      eventLoop = std::jthread([this](const std::stop_token& stop) {
+        while (!stop.stop_requested()) {
+          const bool dispatched = connection->processPendingEvent();
+          if (afterDispatch) {
+            auto callback = std::exchange(afterDispatch, {});
+            callback();
+          }
+          if (!dispatched) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+        }
+      });
     }
 
-    ~FakeUPower() { connection->leaveEventLoop(); }
+    ~FakeUPower() {
+      eventLoop.request_stop();
+      eventLoop.join();
+    }
 
     FakeBattery& addBattery(
         const std::string& id, std::string model, bool emitSignal = false, bool powerSupply = true,
@@ -223,7 +239,7 @@ namespace {
       batteries.push_back(
           std::make_unique<FakeBattery>(
               *connection, path, "NOCTALIA_TEST_" + id, std::move(model), powerSupply, registerChargeMethod,
-              unregisterBeforeFirstIntrospection
+              unregisterBeforeFirstIntrospection, afterDispatch
           )
       );
       {
@@ -258,7 +274,10 @@ namespace {
     std::unique_ptr<sdbus::IObject> manager;
     std::mutex pathsMutex;
     std::vector<sdbus::ObjectPath> paths;
+    // Only the D-Bus event thread reads or writes this callback.
+    std::function<void()> afterDispatch;
     std::vector<std::unique_ptr<FakeBattery>> batteries;
+    std::jthread eventLoop;
   };
 
   template <typename Predicate> void drainUntil(SystemBus& bus, Predicate&& predicate) {
@@ -336,6 +355,7 @@ int main() {
     UPowerService capabilityService(capabilityBus);
     const auto* retryInfo = findBattery(capabilityService, retryBattery.path);
     TEST_CHECK(retryInfo != nullptr && !retryInfo->chargeLimit.methodAvailable);
+    TEST_CHECK(retryBattery.supportedReadCount() == 1);
     retryBattery.reappearWithChargeMethod();
     retryBattery.emitChanged();
     drainUntil(capabilityBus, [&] {

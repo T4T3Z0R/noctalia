@@ -427,7 +427,9 @@ namespace {
 
   void checkBoundedRetriesAndManualRestart() {
     Fixture fixture("always-fail");
-    TEST_CHECK(fixture.waitFor([&fixture]() { return fixture.ddc.count("getvcp-71") == 4; }));
+    // Four detect/query pairs plus the three retry delays can exceed
+    // the ordinary 2.5-second fixture deadline on a loaded runner.
+    TEST_CHECK(fixture.waitFor([&fixture]() { return fixture.ddc.count("getvcp-71") == 4; }, 8s));
     fixture.observe(1200ms);
     TEST_CHECK(fixture.ddc.count("detect") == 4);
     TEST_CHECK(!fixture.controllable());

@@ -13,6 +13,7 @@
 #include <sdbus-c++/sdbus-c++.h>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -39,6 +40,72 @@ namespace {
     return std::invoke(ready);
   }
 } // namespace
+
+struct TrayServiceProbeTest {
+  static void verify(SessionBus& bus, std::unique_ptr<TrayService>& owner) {
+    using namespace std::chrono_literals;
+    const std::string name = "org.noctalia.NoctaliaProbeFixture";
+    const std::string path = "/NoctaliaProbeFixture";
+    auto& tray = *owner;
+
+    // Use the actual path-only lookup, including its candidate continuation.
+    tray.registerOrRefreshItem("__path_only__", path);
+    const auto id = TrayService::canonicalItemId("__path_only__", path);
+    TEST_CHECK(!tray.ensureItemProxy(id));
+    TEST_CHECK(drainUntil(bus, [&] {
+      return tray.m_itemProxies.contains(id) && tray.m_pathOnlyResolutionsInFlight.empty()
+          && tray.m_pendingProbes.empty();
+    }));
+    TEST_CHECK(tray.m_items.at(id).busName == name);
+
+    int successCount = 0;
+    int failureCount = 0;
+    TEST_CHECK(tray.startItemProbe(name, path, 3s, [&](bool success, bool hasProperties) {
+      TEST_CHECK(success && hasProperties);
+      ++successCount;
+    }));
+    TEST_CHECK(tray.startItemProbe("org.noctalia.MissingProbeFixture", path, 3s, [&](bool success, bool) {
+      TEST_CHECK(!success);
+      ++failureCount;
+    }));
+    TEST_CHECK(drainUntil(bus, [&] {
+      return successCount == 1 && failureCount == 1 && tray.m_pendingProbes.empty();
+    }));
+
+    // Complete a reply without draining its deferred proxy destruction.
+    // Then leave a second probe in flight and retire the service.
+    bool completed = false;
+    int retiredCallbacks = 0;
+    TEST_CHECK(tray.startItemProbe(name, path, 3s, [&](bool success, bool hasProperties) {
+      TEST_CHECK(success && hasProperties);
+      completed = true;
+    }));
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!completed && std::chrono::steady_clock::now() < deadline) {
+      bus.processPendingEvents();
+      if (!completed) {
+        std::this_thread::sleep_for(1ms);
+      }
+    }
+    TEST_CHECK(completed && !tray.m_pendingProbes.empty());
+    TEST_CHECK(tray.startItemProbe(name, path, 3s, [&](bool, bool) { ++retiredCallbacks; }));
+    tray.defer([&] { ++retiredCallbacks; });
+    auto queued = DeferredCall::takePending();
+    TEST_CHECK(queued.size() >= 2);
+    tray.scheduleBusOnlyRegistrationProbe(name, 5);
+    owner.reset();
+    for (auto& callback : queued) {
+      callback();
+    }
+    for (int i = 0; i < 20; ++i) {
+      bus.processPendingEvents();
+      runDeferredCalls();
+      TimerManager::instance().tick();
+      std::this_thread::sleep_for(1ms);
+    }
+    TEST_CHECK(retiredCallbacks == 0);
+  }
+};
 
 int main(int argc, char** argv) {
   TEST_CHECK(argc == 3);
@@ -71,6 +138,8 @@ int main(int argc, char** argv) {
   };
   auto defaultItem = createItem("/StatusNotifierItem", scenario != "ayatana");
   auto ayatanaItem = createItem("/org/ayatana/NotificationItem", scenario != "default");
+  itemConnection->requestName(sdbus::ServiceName{"org.noctalia.NoctaliaProbeFixture"});
+  auto probeItem = createItem("/NoctaliaProbeFixture", true);
   itemConnection->enterEventLoopAsync();
 
   std::unique_ptr<sdbus::IConnection> externalConnection;
@@ -99,7 +168,8 @@ int main(int argc, char** argv) {
   }
 
   SessionBus bus;
-  TrayService tray(bus);
+  auto trayOwner = std::make_unique<TrayService>(bus);
+  auto& tray = *trayOwner;
   tray.start();
   runDeferredCalls();
 
@@ -128,6 +198,7 @@ int main(int argc, char** argv) {
       }
       return owner == bus.connection().getUniqueName() && tray.itemCount() == expectedCount;
     }));
+    TrayServiceProbeTest::verify(bus, trayOwner);
     itemConnection->leaveEventLoop();
     return 0;
   }
@@ -152,21 +223,20 @@ int main(int argc, char** argv) {
     // any owner-check reply pending while the simulated startup frame runs.
     std::vector<std::function<void()>> registrationCalls;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (registrationCalls.empty() && std::chrono::steady_clock::now() < deadline) {
+    while (!acknowledged && std::chrono::steady_clock::now() < deadline) {
       bus.processPendingEvents();
-      registrationCalls = DeferredCall::takePending();
+      for (auto& callback : DeferredCall::takePending()) {
+        registrationCalls.push_back(std::move(callback));
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+    TEST_CHECK(acknowledged);
+    TEST_CHECK(!registrationFailed);
     TEST_CHECK(!registrationCalls.empty());
     for (auto& callback : registrationCalls) {
       callback();
     }
     TimerManager::instance().tick();
-    while (!acknowledged && std::chrono::steady_clock::now() < deadline) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    TEST_CHECK(acknowledged);
-    TEST_CHECK(!registrationFailed);
   };
 
   if (!discovery) {
@@ -193,5 +263,6 @@ int main(int argc, char** argv) {
       TEST_CHECK(item.objectPath == (scenario == "default" ? "/StatusNotifierItem" : "/org/ayatana/NotificationItem"));
     }
   }
+  TrayServiceProbeTest::verify(bus, trayOwner);
   itemConnection->leaveEventLoop();
 }

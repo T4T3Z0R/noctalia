@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -95,6 +96,8 @@ public:
   [[nodiscard]] bool openContextMenu(const std::string& itemId, std::int32_t x = 0, std::int32_t y = 0);
 
 private:
+  friend struct TrayServiceProbeTest;
+
   struct MenuCache {
     std::unique_ptr<sdbus::IProxy> proxy;
     std::unordered_map<std::int32_t, TrayMenuEntry> entriesById;
@@ -124,6 +127,12 @@ private:
   void notifyWatcherItemRegistered(const std::string& itemId);
   void notifyWatcherItemUnregistered(const std::string& itemId);
   void removeItemById(const std::string& itemId);
+  std::function<void()> guarded(std::function<void()> callback) const;
+  void defer(std::function<void()> callback) const;
+  using ProbeReply = std::function<void(bool success, bool hasProperties)>;
+  [[nodiscard]] bool startItemProbe(
+      const std::string& busName, const std::string& objectPath, std::chrono::milliseconds timeout, ProbeReply reply
+  );
   void discoverExistingItems();
   void tryRegisterItemForBusName(const std::string& busName, std::function<void(bool)> callback = {});
   void scheduleBusOnlyRegistrationProbe(const std::string& busName, int retriesRemaining);
@@ -166,6 +175,11 @@ private:
   std::unordered_map<std::string, std::string> m_itemOwners;
   std::unordered_map<std::string, MenuCache> m_menuCache;
   std::unordered_set<std::string> m_pathOnlyResolutionsInFlight;
+  // Proxies own their pending reply handlers. The service, not those handlers,
+  // owns transient probes until their reply dispatch has returned.
+  std::unordered_map<std::uint64_t, std::unique_ptr<sdbus::IProxy>> m_pendingProbes;
+  std::uint64_t m_nextProbeId = 1;
+  std::shared_ptr<int> m_lifetimeToken = std::make_shared<int>(0);
   bool m_hostRegistered = true;
   bool m_externalWatcherConnected = false;
   bool m_started = false;

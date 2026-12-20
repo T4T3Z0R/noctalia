@@ -4,6 +4,9 @@
 #include <cairo.h>
 #include <cmath>
 #include <cstdint>
+#include <fontconfig/fontconfig.h>
+#include <pango/pangocairo.h>
+#include <string>
 #include <vector>
 
 namespace {
@@ -39,6 +42,7 @@ namespace {
 } // namespace
 
 int main() {
+  TEST_CHECK(FcInit());
   {
     // A brush stroke paints along its path and nowhere else.
     cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
@@ -163,6 +167,15 @@ int main() {
     TEST_CHECK(arabicBox.x + arabicBox.width == 30.0);
     const capture::AnnotationRect arabicCaret = capture::measureTextCaret(arabic, 2.0);
     TEST_CHECK(arabicCaret.x + arabicCaret.width == arabicBox.x);
+
+    // Exercise more than a full text-metrics cache with real Pango layouts.
+    // Native leak checking after teardown must still report lost allocations.
+    capture::Annotation repeated = text;
+    for (int i = 0; i < 540; ++i) {
+      repeated.text = "annotation-" + std::to_string(i);
+      const auto measured = capture::measureText(repeated);
+      TEST_CHECK(measured.width > 0.0 && measured.height > 0.0);
+    }
   }
 
   {
@@ -185,5 +198,11 @@ int main() {
     cairo_surface_destroy(surface);
   }
 
+  // This executable owns the default font map. Release library caches at
+  // process teardown so leak checking measures lost allocations, not caches.
+  capture::clearBlurCache();
+  pango_cairo_font_map_set_default(nullptr);
+  cairo_debug_reset_static_data();
+  FcFini();
   return 0;
 }
