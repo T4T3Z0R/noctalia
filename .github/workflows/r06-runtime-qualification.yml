@@ -79,15 +79,18 @@ jobs:
           persist-credentials: false
           ref: ${{ matrix.mode == 'baseline-asan' && '848ea2dd8f6a07fcd9b84a389f03218da74739d1' || github.sha }}
 
-      - name: Verify source revision
-        env:
-          EXPECTED_SOURCE: ${{ matrix.mode == 'baseline-asan' && '848ea2dd8f6a07fcd9b84a389f03218da74739d1' || github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
-
       - name: Create build user
         run: |
           useradd -m builduser
           chown -R builduser:builduser "$GITHUB_WORKSPACE"
+
+      - name: Verify source revision
+        env:
+          EXPECTED_SOURCE: ${{ matrix.mode == 'baseline-asan' && '848ea2dd8f6a07fcd9b84a389f03218da74739d1' || github.sha }}
+        run: |
+          actual="$(su builduser -c "git -C '$GITHUB_WORKSPACE' rev-parse HEAD")"
+          printf 'Expected source: %s\\nActual source: %s\\n' "$EXPECTED_SOURCE" "$actual"
+          test "$actual" = "$EXPECTED_SOURCE"
 
       - name: Debug build
         if: matrix.mode == 'debug'
