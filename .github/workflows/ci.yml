@@ -25,7 +25,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git just clang python python-yaml
           pacman -Q
-          clang-format --version | grep -q 'version 23\.' || { clang-format --version; echo "error: expected clang-format 23" >&2; exit 1; }
+          clang-format --version | grep 'version 23\.' || { clang-format --version; echo "error: expected clang-format 23" >&2; exit 1; }
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -128,7 +128,7 @@ jobs:
 
       - name: Check clang-tidy version
         run: |
-          clang-tidy --version | grep -q 'version 23\.' || { clang-tidy --version; echo "error: expected clang-tidy 23" >&2; exit 1; }
+          clang-tidy --version | grep 'version 23\.' || { clang-tidy --version; echo "error: expected clang-tidy 23" >&2; exit 1; }
 
       # Needs only a configured build dir and generated headers, not a build.
       - name: Lint
