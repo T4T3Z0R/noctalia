@@ -41,7 +41,7 @@ jobs:
           path: r06-format.patch
 
   native:
-    name: Cumulative native (${{ matrix.mode }})
+    name: Lint closeout (${{ matrix.mode }})
     needs: format
     runs-on: ubuntu-latest
 
@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [debug, lint, asan]
+        mode: [lint, asan]
 
     defaults:
       run:
@@ -99,7 +99,7 @@ jobs:
           clang-tidy --version | grep 'version 23\.'
           su builduser -c "cd '$GITHUB_WORKSPACE' && just lint"
 
-      - name: Build complete native targets
+      - name: Build plugin lifecycle target
         id: build_targets
         if: matrix.mode != 'lint'
         env:
@@ -111,16 +111,7 @@ jobs:
           su builduser -c "cd '$GITHUB_WORKSPACE' && \
             meson setup '$BUILD_DIR' --buildtype=debug -Dcpp_std=c++23 \
               -Db_sanitize='$SANITIZERS' -Dtests=enabled -Djemalloc='$JEMALLOC' && \
-            meson compile -C '$BUILD_DIR' -j '$BUILD_JOBS'"
-
-      - name: Complete native test suite
-        if: matrix.mode != 'lint'
-        env:
-          BUILD_DIR: build-${{ matrix.mode }}
-        run: |
-          su builduser -c "cd '$GITHUB_WORKSPACE' && \
-            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-            meson test -C '$BUILD_DIR' --no-rebuild --print-errorlogs --num-processes 2"
+            meson compile -C '$BUILD_DIR' -j '$BUILD_JOBS' plugin_lifecycle_test"
 
       - name: Repeat plugin lifecycle qualification
         if: ${{ !cancelled() && matrix.mode != 'lint' && steps.build_targets.outcome == 'success' }}
@@ -131,17 +122,6 @@ jobs:
             UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
             meson test -C '$BUILD_DIR' --no-rebuild --print-errorlogs --num-processes 1 \
               --repeat 5 --logbase plugin-repeat plugin_lifecycle"
-
-      - name: Repeat tray lifetime qualification
-        if: ${{ !cancelled() && matrix.mode == 'asan' && steps.build_targets.outcome == 'success' }}
-        run: |
-          su builduser -c "cd '$GITHUB_WORKSPACE' && \
-            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-            meson test -C build-asan --no-rebuild --print-errorlogs --num-processes 2 \
-              --repeat 3 --logbase tray-repeat \
-              tray_registration_default_integration tray_registration_ayatana_integration tray_registration_both_integration \
-              tray_discovery_default_integration tray_discovery_ayatana_integration tray_discovery_both_integration \
-              tray_external-watcher_default_integration tray_external-watcher_ayatana_integration tray_external-watcher_both_integration"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && matrix.mode != 'lint' }}

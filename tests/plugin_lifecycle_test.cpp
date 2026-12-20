@@ -19,6 +19,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <print>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -507,7 +508,7 @@ int main() {
       }
     }
     // A ratio out of range means a required module paid a metatable lookup per global read.
-    std::fprintf(stderr, "module/entry speed ratio: %.3f\n", ratio);
+    std::println(stderr, "module/entry speed ratio: {:.3f}", ratio);
     TEST_CHECK(ratio > 0.0 && ratio < 2.5);
   }
 
