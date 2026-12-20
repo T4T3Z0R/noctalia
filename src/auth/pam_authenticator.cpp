@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <csignal>
 #include <cstdint>
@@ -12,11 +13,13 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -68,7 +71,90 @@ namespace {
     return true;
   }
 
-  [[nodiscard]] bool sendPassword(int fd, std::string_view password) {
+  using Clock = std::chrono::steady_clock;
+
+  struct Deadline {
+    Clock::time_point end;
+    std::stop_token stop;
+
+    bool active() const { return !stop.stop_requested() && Clock::now() < end; }
+
+    int pollMillis() const {
+      // Check cancellation even when the helper produces no I/O.
+      const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(end - Clock::now()).count();
+      return remaining <= 0 ? 0 : static_cast<int>(remaining < 50 ? remaining : 50);
+    }
+  };
+
+  bool setNonBlocking(int fd) {
+    const int flags = ::fcntl(fd, F_GETFL);
+    return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+  }
+
+  // Both parent pipe endpoints are nonblocking; the helper keeps blocking stdio.
+  template <typename Byte, typename Transfer>
+  bool transferAll(int fd, Byte* bytes, std::size_t remaining, short events, const Deadline& deadline, Transfer transfer) {
+    while (remaining > 0 && deadline.active()) {
+      const ssize_t n = transfer(fd, bytes, remaining);
+      if (n > 0) {
+        bytes += static_cast<std::size_t>(n);
+        remaining -= static_cast<std::size_t>(n);
+      } else if (n < 0 && errno == EINTR) {
+        continue;
+      } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        pollfd descriptor{.fd = fd, .events = events, .revents = 0};
+        if (::poll(&descriptor, 1, deadline.pollMillis()) < 0 && errno != EINTR) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return remaining == 0 && deadline.active();
+  }
+
+  bool writeAll(int fd, const void* data, std::size_t len, const Deadline& deadline) {
+    return transferAll(fd, static_cast<const char*>(data), len, POLLOUT, deadline, ::write);
+  }
+
+  bool readAll(int fd, void* data, std::size_t len, const Deadline& deadline) {
+    return transferAll(fd, static_cast<char*>(data), len, POLLIN, deadline, ::read);
+  }
+
+  // A single deadline also covers a helper that replies but never exits.
+  pid_t waitForHelper(pid_t pid, int& status, const Deadline& deadline) {
+    while (deadline.active()) {
+      const pid_t result = ::waitpid(pid, &status, WNOHANG);
+      if (result == pid || (result < 0 && errno != EINTR)) {
+        return result;
+      }
+      (void)::poll(nullptr, 0, deadline.pollMillis());
+    }
+    return 0;
+  }
+
+  void reapHelper(pid_t pid) {
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  }
+
+  void terminateHelper(pid_t pid) {
+    // The child has its own process group. Never signal a reaped PID.
+    (void)::kill(-pid, SIGKILL);
+    if (::kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+      kLog.warn("could not terminate PAM helper: {}", std::strerror(errno));
+    }
+    // Reaping normally completes promptly after SIGKILL. Do not keep the UI
+    // busy indefinitely if the kernel or a more privileged helper prevents it.
+    const Deadline cleanup{Clock::now() + std::chrono::seconds(1), {}};
+    int status = 0;
+    if (waitForHelper(pid, status, cleanup) == 0) {
+      kLog.warn("PAM helper did not exit after termination; awaiting reap separately");
+      std::thread(reapHelper, pid).detach();
+    }
+  }
+
+  [[nodiscard]] bool sendPassword(int fd, std::string_view password, const Deadline& deadline) {
     sigset_t pipeMask;
     sigset_t previousMask;
     sigset_t pendingMask;
@@ -90,9 +176,9 @@ namespace {
 
     const auto len = static_cast<std::uint32_t>(password.size());
     errno = 0;
-    const bool sent = pam_helper::writeAll(fd, &pam_helper::kProtocolVersion, sizeof(pam_helper::kProtocolVersion))
-        && pam_helper::writeAll(fd, &len, sizeof(len))
-        && (len == 0 || pam_helper::writeAll(fd, password.data(), len));
+    const bool sent = writeAll(fd, &pam_helper::kProtocolVersion, sizeof(pam_helper::kProtocolVersion), deadline)
+        && writeAll(fd, &len, sizeof(len), deadline)
+        && (len == 0 || writeAll(fd, password.data(), len, deadline));
     const int writeError = errno;
 
     bool restoreSafe = true;
@@ -118,16 +204,16 @@ namespace {
   };
 
   // Reads the version first; the rest only when it matches.
-  [[nodiscard]] bool readReply(int fd, HelperReply& reply) {
-    if (!pam_helper::readAll(fd, &reply.version, sizeof(reply.version))
+  [[nodiscard]] bool readReply(int fd, HelperReply& reply, const Deadline& deadline) {
+    if (!readAll(fd, &reply.version, sizeof(reply.version), deadline)
         || reply.version != pam_helper::kProtocolVersion) {
       return false;
     }
     std::uint8_t status = 0;
     std::int32_t pamRc = 0;
-    if (!pam_helper::readAll(fd, &status, sizeof(status))
+    if (!readAll(fd, &status, sizeof(status), deadline)
         || status > static_cast<std::uint8_t>(pam_helper::kLastStatus)
-        || !pam_helper::readAll(fd, &pamRc, sizeof(pamRc))) {
+        || !readAll(fd, &pamRc, sizeof(pamRc), deadline)) {
       return false;
     }
     reply.status = static_cast<pam_helper::Status>(status);
@@ -175,14 +261,16 @@ namespace {
 
 } // namespace
 
-PamAuthenticator::Result
-PamAuthenticator::authenticateCurrentUser(std::string_view password, const Messages& messages) const {
+PamAuthenticator::Result PamAuthenticator::authenticateCurrentUser(
+    std::string_view password, const Messages& messages, std::stop_token stop, std::chrono::milliseconds timeout
+) const {
   // PAM runs in a separate helper executable: the helper cannot inherit locked
   // library state from the shell's other threads, and distributions can grant
   // it the privileges their PAM stack needs without extending them to the shell.
   const auto fail = [&messages] { return Result{.success = false, .message = messages.startFailed}; };
 
-  if (password.size() > pam_helper::kMaxPasswordBytes) {
+  const Deadline deadline{Clock::now() + timeout, stop};
+  if (!deadline.active() || password.size() > pam_helper::kMaxPasswordBytes) {
     return fail();
   }
 
@@ -201,6 +289,12 @@ PamAuthenticator::authenticateCurrentUser(std::string_view password, const Messa
     return fail();
   }
 
+  if (!setNonBlocking(inPipe[1]) || !setNonBlocking(outPipe[0])) {
+    closePipe(inPipe);
+    closePipe(outPipe);
+    return fail();
+  }
+
   const char* helperArgv[] = {kHelperName, nullptr};
 
   const pid_t pid = ::fork();
@@ -212,7 +306,7 @@ PamAuthenticator::authenticateCurrentUser(std::string_view password, const Messa
 
   if (pid == 0) {
     // Keep this path async-signal-safe until execv().
-    if (::dup2(inPipe[0], STDIN_FILENO) < 0 || ::dup2(outPipe[1], STDOUT_FILENO) < 0) {
+    if (::setpgid(0, 0) != 0 || ::dup2(inPipe[0], STDIN_FILENO) < 0 || ::dup2(outPipe[1], STDOUT_FILENO) < 0) {
       ::_exit(127);
     }
     (void)::close(inPipe[0]);
@@ -223,23 +317,28 @@ PamAuthenticator::authenticateCurrentUser(std::string_view password, const Messa
     ::_exit(127);
   }
 
+  (void)::setpgid(pid, pid);
   closeFd(inPipe[0]);
   closeFd(outPipe[1]);
 
-  const bool sentOk = sendPassword(inPipe[1], password);
+  const bool sentOk = sendPassword(inPipe[1], password, deadline);
   closeFd(inPipe[1]);
 
   // Read even if sending failed: a helper that rejects our protocol version
   // replies with its own before closing stdin.
   HelperReply reply;
-  const bool readOk = readReply(outPipe[0], reply);
+  const bool readOk = readReply(outPipe[0], reply, deadline);
   closeFd(outPipe[0]);
 
   int status = 0;
-  pid_t waitResult = -1;
-  do {
-    waitResult = ::waitpid(pid, &status, 0);
-  } while (waitResult < 0 && errno == EINTR);
+  const pid_t waitResult = waitForHelper(pid, status, deadline);
+  if (waitResult == 0) {
+    terminateHelper(pid);
+  }
+  if (!deadline.active()) {
+    kLog.warn("PAM helper transaction cancelled or timed out");
+    return Result{.success = false, .message = messages.authenticationFailed};
+  }
 
   const bool exited = waitResult == pid && WIFEXITED(status);
   const int exitCode = exited ? WEXITSTATUS(status) : -1;

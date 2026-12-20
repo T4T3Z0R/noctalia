@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -108,6 +109,8 @@ public:
   static void handleFinished(void* data, ext_session_lock_v1* lock);
 
 private:
+  friend struct LockScreenAuthenticationTest;
+
   struct Instance {
     std::uint32_t outputName = 0;
     wl_output* output = nullptr;
@@ -146,7 +149,7 @@ private:
   void applyIndicatorsToSurface(LockSurface& surface) const;
   void cycleKeyboardLayout();
   void handlePasswordEdited(const std::string& value);
-  void tryAuthenticate();
+  void tryAuthenticate(std::chrono::milliseconds timeout = PamAuthenticator::kDefaultTimeout);
   void handleAuthResult(std::uint64_t generation, const PamAuthenticator::Result& result);
   void invalidatePendingAuthentication();
   void startFingerprint();
@@ -171,6 +174,7 @@ private:
   std::vector<Instance> m_instances;
   std::unordered_map<wl_output*, ScreencopyImage> m_desktopCaptures;
   PamAuthenticator m_authenticator;
+  std::jthread m_authWorker;
   std::unique_ptr<FingerprintAuthenticator> m_fingerprint;
   std::string m_user;
   std::string m_password;

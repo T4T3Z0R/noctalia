@@ -178,10 +178,12 @@ void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial, Poin
       return;
     }
 
-    pruneDetachedAreas();
     InputArea* area = std::abs(dy) >= std::abs(dx) ? m_touchGesture.verticalArea : m_touchGesture.horizontalArea;
     auto gesture = std::exchange(m_touchGesture, {});
-    if (area != nullptr) {
+    const auto axis = std::abs(dy) >= std::abs(dx) ? InputArea::TouchScrollAxis::Vertical
+                                                   : InputArea::TouchScrollAxis::Horizontal;
+    if (area != nullptr && area->enabled() && nodeVisibleInScene(area) && area->touchScrollAxis() == axis
+        && nodeAttachedToRoot(gesture.pressArea, area)) {
       m_capturedArea = area;
       m_captureSource = source;
       m_captureButton = gesture.button;
@@ -194,7 +196,8 @@ void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial, Poin
       );
     } else {
       dispatchPointerButton(
-          gesture.pressX, gesture.pressY, gesture.button, true, gesture.serial, gesture.time, source, false
+          gesture.pressX, gesture.pressY, gesture.button, true, gesture.serial, gesture.time, source, false,
+          gesture.pressArea
       );
     }
   }
@@ -215,9 +218,23 @@ bool InputDispatcher::pointerButton(
 
 bool InputDispatcher::dispatchPointerButton(
     float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time,
-    PointerSource source, bool deferTouchScroll
+    PointerSource source, bool deferTouchScroll, InputArea* retainedTarget
 ) {
+  // Deferred presses must never transfer to a new control, including during focus callbacks.
+  const bool replay = retainedTarget != nullptr;
+  std::shared_ptr<void> replayLifetime;
+  if (replay) {
+    replayLifetime = std::make_shared<int>(0);
+    retainedTarget->observeDestruction(replayLifetime, [&retainedTarget](InputArea*) { retainedTarget = nullptr; });
+  }
+  const auto eligibleReplay = [&] {
+    return !replay || (retainedTarget != nullptr && isAttachedToScene(retainedTarget)
+                       && inputAreaAcceptingButton(findInputAreaAt(x, y), button) == retainedTarget);
+  };
   pruneDetachedAreas();
+  if (!eligibleReplay()) {
+    return false;
+  }
   if (m_cancelingPointerCapture || !acceptsPointer(source)) {
     return true;
   }
@@ -226,7 +243,12 @@ bool InputDispatcher::dispatchPointerButton(
       return true;
     }
     auto gesture = std::exchange(m_touchGesture, {});
-    dispatchPointerButton(gesture.pressX, gesture.pressY, button, true, gesture.serial, gesture.time, source, false);
+    if (!dispatchPointerButton(
+            gesture.pressX, gesture.pressY, button, true, gesture.serial, gesture.time, source, false,
+            gesture.pressArea
+        )) {
+      return false;
+    }
   }
   if ((pressed && pointerCaptured()) || (!pressed && (!pointerCaptured() || button != m_captureButton))) {
     return false;
@@ -292,12 +314,15 @@ bool InputDispatcher::dispatchPointerButton(
         setFocus(nullptr);
         pruneDetachedAreas();
         target = inputAreaAcceptingButton(findInputAreaAt(x, y), button);
-        if (target == nullptr) {
+        if (target == nullptr || !eligibleReplay()) {
           return false;
         }
       }
       if (target->focusable()) {
         setFocus(target);
+        if (!eligibleReplay()) {
+          return false;
+        }
       }
     }
 
@@ -703,6 +728,9 @@ void InputDispatcher::pruneDetachedAreas() {
   if (m_capturedArea != nullptr && !isAttachedToScene(m_capturedArea)) {
     cancelPointerCapture();
   }
+  if (m_touchGesture.pending && !isAttachedToScene(m_touchGesture.pressArea)) {
+    m_touchGesture = {};
+  }
   if (m_touchGesture.verticalArea != nullptr && !isAttachedToScene(m_touchGesture.verticalArea)) {
     m_touchGesture.verticalArea = nullptr;
   }
@@ -738,7 +766,7 @@ void InputDispatcher::trackArea(InputArea* area) {
       m_capturedArea = nullptr;
     }
     if (m_touchGesture.pressArea == a) {
-      m_touchGesture.pressArea = nullptr;
+      m_touchGesture = {};
     }
     if (m_touchGesture.verticalArea == a) {
       m_touchGesture.verticalArea = nullptr;

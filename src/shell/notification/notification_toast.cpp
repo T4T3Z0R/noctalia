@@ -555,6 +555,7 @@ NotificationToast::NotificationToast() {
 }
 
 NotificationToast::~NotificationToast() {
+  m_aliveGuard.reset();
   if (m_notifications != nullptr && m_callbackToken >= 0) {
     m_notifications->removeEventCallback(m_callbackToken);
   }
@@ -2584,18 +2585,14 @@ InputArea* NotificationToast::buildCard(
 
   auto viewport = ui::inputArea({});
   viewport->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
-  wl_surface* const sourceSurface = outputInstance.surface->wlSurface();
-  viewport->setOnClick([this, id = entry.notificationId, sourceSurface,
+  auto* const source = &outputInstance;
+  viewport->setOnClick([this, id = entry.notificationId, source,
                         hasDefaultAction =
                             hasNotificationAction(entry.actions, "default")](const InputArea::PointerData& data) {
     if (data.button == BTN_RIGHT) {
       requestClose(id, CloseReason::Dismissed);
     } else if (data.button == BTN_LEFT && hasDefaultAction && m_notifications != nullptr) {
-      const std::string activationToken =
-          m_wayland != nullptr ? m_wayland->requestActivationToken(sourceSurface) : std::string{};
-      if (!m_notifications->invokeAction(id, "default", activationToken, true)) {
-        kLog.warn("notification toast: failed to invoke default action for #{}", id);
-      }
+      deferAction(*source, id, "default");
     }
   });
   viewport->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
@@ -2812,19 +2809,12 @@ InputArea* NotificationToast::buildCard(
         actionButton->setOnLeave([this, notificationId, totalDuration] {
           endPopupHover(notificationId, totalDuration);
         });
-        actionButton->setOnClick([this, id = entry.notificationId, actionKey, sourceSurface] {
+        actionButton->setOnClick([this, id = entry.notificationId, actionKey, source] {
           if (actionKey == "inline-reply") {
             enterInlineReplyMode(id);
             return;
           }
-          if (m_notifications == nullptr) {
-            return;
-          }
-          const std::string activationToken =
-              m_wayland != nullptr ? m_wayland->requestActivationToken(sourceSurface) : std::string{};
-          if (!m_notifications->invokeAction(id, actionKey, activationToken, true)) {
-            kLog.warn("notification toast: failed to invoke action '{}' for #{}", actionKey, id);
-          }
+          deferAction(*source, id, actionKey);
         });
         buttons.push_back(std::move(actionButton));
       }
@@ -2858,8 +2848,9 @@ InputArea* NotificationToast::buildCard(
           .horizontalPadding = Style::spaceSm * scale,
           .frameVisible = true,
           .flexGrow = 1.0F,
-          .onSubmit = [this, id = entry.notificationId,
-                       sourceSurface](const std::string& text) { submitInlineReply(id, text, sourceSurface); },
+          .onSubmit = [this, id = entry.notificationId, source](const std::string& text) {
+            submitInlineReply(*source, id, text);
+          },
           .configure =
               [this, replyNotificationId, replyTotalDuration](Input& input) {
                 InputArea* const replyInputArea = input.inputArea();
@@ -2911,7 +2902,7 @@ InputArea* NotificationToast::buildCard(
           .padding = Style::spaceXs * scale,
           .styleRadius = Style::radiusMd,
           .styleRadiusScale = scale,
-          .onClick = [this, id = entry.notificationId, sourceSurface] { submitInlineReply(id, {}, sourceSurface); },
+          .onClick = [this, id = entry.notificationId, source] { submitInlineReply(*source, id, {}); },
           .onEnter = [this, notificationId = entry.notificationId] { beginPopupHover(notificationId); },
           .onLeave = [this, notificationId = entry.notificationId,
                       totalDuration = entry.displayDurationMs] { endPopupHover(notificationId, totalDuration); },
@@ -3020,32 +3011,84 @@ InputArea* NotificationToast::buildCard(
   return viewport.release();
 }
 
-void NotificationToast::submitInlineReply(
-    uint32_t notificationId, const std::string& replyText, wl_surface* sourceSurface
-) {
-  if (m_notifications == nullptr) {
-    return;
-  }
-
+void NotificationToast::submitInlineReply(Instance& source, uint32_t notificationId, const std::string& replyText) {
   std::string text = replyText;
   if (StringUtils::isBlank(text)) {
-    for (auto& inst : m_instances) {
-      if (auto* state = findCardState(*inst, notificationId); state != nullptr && state->inlineReplyInput != nullptr) {
-        text = state->inlineReplyInput->value();
-        break;
-      }
+    if (auto* state = findCardState(source, notificationId); state != nullptr && state->inlineReplyInput != nullptr) {
+      text = state->inlineReplyInput->value();
     }
   }
+  if (!StringUtils::isBlank(text)) {
+    deferAction(source, notificationId, "inline-reply", std::move(text));
+  }
+}
 
-  if (StringUtils::isBlank(text)) {
+void NotificationToast::deferAction(
+    Instance& source, uint32_t notificationId, std::string actionKey, std::optional<std::string> reply,
+    std::function<std::string(wl_surface*)> acquireToken
+) {
+  if (m_notifications == nullptr || source.surface == nullptr) {
+    return;
+  }
+  const auto& notifications = m_notifications->all();
+  const auto notification = std::ranges::find(notifications, notificationId, &Notification::id);
+  if (notification == notifications.end() || !hasNotificationAction(notification->actions, actionKey)) {
+    return;
+  }
+  const auto received = notification->receivedTime;
+  const std::weak_ptr<void> owner = m_aliveGuard;
+  const std::weak_ptr<void> instance = source.alive;
+  auto* const sourceInstance = &source;
+  auto* const surface = source.surface->wlSurface();
+  const auto serial = m_wayland != nullptr ? m_wayland->lastInputSerial() : 0;
+  if (m_wayland != nullptr && surface == nullptr) {
     return;
   }
 
-  const std::string activationToken =
-      m_wayland != nullptr ? m_wayland->requestActivationToken(sourceSurface) : std::string{};
-  if (!m_notifications->invokeInlineReply(notificationId, text, activationToken, true)) {
-    kLog.warn("notification toast: failed to invoke inline-reply for #{}", notificationId);
-  }
+  // Activation performs a Wayland roundtrip. Never do it inside a scene's
+  // input callback. Retain only identities, not references to live scene or
+  // notification state. An output or the entire toast may disappear during the request.
+  DeferredCall::callLater([this, owner, instance, sourceInstance, surface, serial, notificationId, received,
+                           actionKey = std::move(actionKey), reply = std::move(reply),
+                           acquireToken = std::move(acquireToken)] {
+    const auto valid = [&] {
+      if (owner.expired() || instance.expired()) {
+        return false;
+      }
+      if (sourceInstance->surface == nullptr || sourceInstance->surface->wlSurface() != surface
+          || m_notifications == nullptr) {
+        return false;
+      }
+      const auto* entry = findEntry(notificationId);
+      const auto* card = findCardState(*sourceInstance, notificationId);
+      if (entry == nullptr || entry->exiting || card == nullptr || card->cardNode == nullptr) {
+        return false;
+      }
+      const auto& active = m_notifications->all();
+      const auto current = std::ranges::find(active, notificationId, &Notification::id);
+      return current != active.end() && current->receivedTime == received
+          && hasNotificationAction(current->actions, actionKey);
+    };
+    if (!valid()) {
+      return;
+    }
+    // A newer input event must not lend its activation serial to an older click.
+    std::string token;
+    if (acquireToken) {
+      token = acquireToken(surface);
+    } else if (m_wayland != nullptr && serial != 0 && m_wayland->lastInputSerial() == serial) {
+      token = m_wayland->requestActivationToken(surface);
+    }
+    if (!valid()) {
+      return;
+    }
+    const bool invoked = reply.has_value()
+        ? m_notifications->invokeInlineReply(notificationId, *reply, token, true)
+        : m_notifications->invokeAction(notificationId, actionKey, token, true);
+    if (!invoked) {
+      kLog.warn("notification toast: failed to invoke action '{}' for #{}", actionKey, notificationId);
+    }
+  });
 }
 
 void NotificationToast::enterInlineReplyMode(uint32_t notificationId) {

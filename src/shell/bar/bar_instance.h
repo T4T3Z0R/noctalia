@@ -6,6 +6,7 @@
 #include "render/scene/input_area.h"
 #include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
+#include "shell/auto_hide_pointer_presence.h"
 #include "shell/bar/widget.h"
 #include "shell/panel/attached_panel_context.h"
 #include "shell/wayland/layer_surface.h"
@@ -81,6 +82,10 @@ struct BarInstance {
   // smart_auto_hide: active workspace empty (or overview open) — keep the bar visible.
   bool smartAutoHidePinnedVisible = false;
   bool pointerInside = false;
+  AutoHidePointerPresence nonMousePresence;
+  bool hasAutoHideInput() const noexcept {
+    return pointerInside || nonMousePresence.active() || inputDispatcher.pointerInteractionActive();
+  }
   float lastPointerSx = 0.0F;
   float lastPointerSy = 0.0F;
   std::size_t attachedPopupCount = 0;

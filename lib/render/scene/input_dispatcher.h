@@ -74,6 +74,7 @@ public:
   InputArea* focusedArea() const noexcept { return m_focusedArea; }
   InputArea* hoveredArea() const noexcept { return m_hoveredArea; }
   bool pointerCaptured() const noexcept { return m_capturedArea != nullptr; }
+  bool pointerInteractionActive() const noexcept { return pointerCaptured() || m_touchGesture.pending; }
   bool pointerCaptured(PointerSource source) const noexcept { return pointerCaptured() && m_captureSource == source; }
   bool acceptsPointer(PointerSource source) const noexcept {
     return (!pointerCaptured() || m_captureSource == source) && (!m_touchGesture.pending || source.isTouch());
@@ -82,7 +83,7 @@ public:
 private:
   bool dispatchPointerButton(
       float x, float y, std::uint32_t button, bool pressed, std::uint32_t serial, std::uint32_t time,
-      PointerSource source, bool deferTouchScroll
+      PointerSource source, bool deferTouchScroll, InputArea* retainedTarget = nullptr
   );
   void clearHover();
   void cancelCapturedArea();

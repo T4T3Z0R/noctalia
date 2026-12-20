@@ -246,6 +246,7 @@ void DesktopWidgetsEditor::setExitRequestedCallback(std::function<void()> callba
 }
 
 void DesktopWidgetsEditor::open(const DesktopWidgetsEditorSnapshot& snapshot) {
+  cancelDrag();
   m_snapshot = snapshot;
   if (m_profile.showLockscreenLoginPreview && m_wayland != nullptr) {
     lockscreen_login_box::ensureWidgets(m_snapshot.widgets, m_wayland->outputs());
@@ -270,9 +271,7 @@ void DesktopWidgetsEditor::open(const DesktopWidgetsEditorSnapshot& snapshot) {
 }
 
 DesktopWidgetsEditorSnapshot DesktopWidgetsEditor::close() {
-  if (m_drag.mode != DragMode::None) {
-    finishDrag();
-  }
+  cancelDrag();
   for (auto& surface : m_surfaces) {
     releaseWallpaperPreview(*surface);
   }
@@ -314,6 +313,7 @@ void DesktopWidgetsEditor::handleWidgetPress(const std::string& id) {
   const DesktopWidgetState* state = findWidgetState(id);
   const bool isLoginBox = state != nullptr && lockscreen_login_box::isLoginBoxWidget(*state);
 
+  const std::string previousPrimary = m_selectedWidgetId;
   bool selectionChanged = false;
 
   if (isLoginBox) {
@@ -341,10 +341,20 @@ void DesktopWidgetsEditor::handleWidgetPress(const std::string& id) {
     m_selectedWidgetId = id;
   }
 
+  selectionChanged = selectionChanged || previousPrimary != m_selectedWidgetId;
+  // A selection rebuild would destroy the body area that owns this press.
+  // Keep the existing scene until the owning pointer releases or cancels.
+  startDrag(DragMode::Move, id, selectionChanged);
   if (selectionChanged) {
-    DeferredCall::callLater([this] { requestLayout(); });
+    if (m_drag.mode == DragMode::None) {
+      requestLayout();
+    } else {
+      for (auto& surface : m_surfaces) {
+        updateSelectionVisuals(*surface);
+      }
+      requestRedraw();
+    }
   }
-  startDrag(DragMode::Move, id, false);
 }
 
 bool DesktopWidgetsEditor::isOpen() const noexcept { return m_open; }
@@ -641,15 +651,26 @@ void DesktopWidgetsEditor::prepareFrame(OverlaySurface& surface, bool needsUpdat
   }
 }
 
+void DesktopWidgetsEditor::prepareSceneReplacement(OverlaySurface& surface) {
+  // Roll back the host transaction before retiring any dispatcher-owned area.
+  cancelDrag();
+  surface.inputDispatcher.cancelPointerCapture();
+}
+
 void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
+  prepareSceneReplacement(surface);
   Renderer& renderer = surface.surface->renderTarget().renderer();
   surface.views.clear();
   surface.secondarySelections.clear();
   surface.selectionFrameTransform = nullptr;
+  surface.selectionBorderTransform = nullptr;
   surface.selectionBorder = nullptr;
+  surface.selectionBorderShadow = nullptr;
   surface.rotationRing = nullptr;
+  surface.rotationRingShadow = nullptr;
   surface.rotateArea = nullptr;
   surface.scaleHandles.fill(nullptr);
+  surface.scaleHandleShadows.fill(nullptr);
   surface.scaleAreas.fill(nullptr);
   surface.lassoBox = nullptr;
   surface.toolbar = nullptr;
@@ -862,21 +883,7 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
     if (isWidgetSelected(widgetState.id) && widgetState.id != m_selectedWidgetId) {
       view.transformNode->setZIndex(100);
     }
-    view.bodyArea->setOnPress([this, id = widgetState.id](const InputArea::PointerData& data) {
-      if (data.button != BTN_LEFT) {
-        return;
-      }
-      if (data.pressed) {
-        handleWidgetPress(id);
-      } else if (m_drag.mode == DragMode::Move && m_drag.widgetId == id) {
-        finishDrag();
-      }
-    });
-    view.bodyArea->setOnMotion([this, id = widgetState.id](const InputArea::PointerData& /*data*/) {
-      if (m_drag.mode == DragMode::Move && m_drag.widgetId == id) {
-        updateDrag();
-      }
-    });
+    bindWidgetDrag(*view.bodyArea, widgetState.id);
     auto widgetRoot = widget->releaseRoot();
     widgetRoot->setHitTestVisible(false);
     widgetRoot->setExcludeSubtreeFromTabOrder(true);
@@ -1338,7 +1345,45 @@ void DesktopWidgetsEditor::rebuildScene(OverlaySurface& surface) {
   surface.inputDispatcher.setSceneRoot(surface.sceneRoot.get());
 }
 
+void DesktopWidgetsEditor::bindWidgetDrag(InputArea& area, const std::string& id) {
+  area.setOnPress([this, id](const InputArea::PointerData& data) {
+    if (data.button != BTN_LEFT) {
+      return;
+    }
+    if (data.pressed) {
+      handleWidgetPress(id);
+    } else if (m_drag.mode == DragMode::Move && m_drag.widgetId == id) {
+      finishDrag();
+    }
+  });
+  area.setOnMotion([this, id](const InputArea::PointerData& /*data*/) {
+    if (m_drag.mode == DragMode::Move && m_drag.widgetId == id) {
+      updateDrag();
+    }
+  });
+}
+
 void DesktopWidgetsEditor::updateSelectionVisuals(OverlaySurface& surface) {
+  if (m_drag.mode == DragMode::Move && m_drag.rebuildOnFinish) {
+    // Old selection handles still refer to the previous selection. Do not
+    // move or expose them on the new selection until the scene is rebuilt.
+    const auto hide = [](Node* node) {
+      if (node != nullptr) {
+        node->setVisible(false);
+      }
+    };
+    hide(surface.selectionFrameTransform);
+    hide(surface.selectionBorderTransform);
+    for (const auto& secondary : surface.secondarySelections) {
+      hide(secondary.transform);
+    }
+    for (std::size_t i = 0; i < kScaleCornerCount; ++i) {
+      hide(surface.scaleHandles[i]);
+      hide(surface.scaleHandleShadows[i]);
+      hide(surface.scaleAreas[i]);
+    }
+    return;
+  }
   for (const SecondarySelectionVisual& secondary : surface.secondarySelections) {
     if (secondary.transform == nullptr || secondary.border == nullptr) {
       continue;
@@ -2361,7 +2406,15 @@ void DesktopWidgetsEditor::updateDrag() {
   }
 
   if (outputAssignmentChanged) {
-    requestLayout();
+    // A cross-output rebuild would also replace the capture owner. Keep the
+    // original surface until release; the snapshot tracks the new placement.
+    m_drag.rebuildOnFinish = true;
+    for (auto& surface : m_surfaces) {
+      updateSelectionVisuals(*surface);
+    }
+    requestRedraw();
+  }
+  if (m_drag.mode == DragMode::Move && m_drag.surfaceOutputName != m_drag.moveSourceOutputName) {
     return;
   }
 
@@ -2444,12 +2497,26 @@ void DesktopWidgetsEditor::finishDrag() {
   }
 }
 
+DesktopWidgetsEditor::OverlaySurface* DesktopWidgetsEditor::dragCaptureSurface() {
+  return findSurface(m_drag.mode == DragMode::Move ? m_drag.moveSourceOutputName : m_drag.surfaceOutputName);
+}
+
 void DesktopWidgetsEditor::cancelDrag() {
+  if (m_drag.mode == DragMode::None) {
+    return;
+  }
+  OverlaySurface* owner = dragCaptureSurface();
   if (m_drag.mode == DragMode::Lasso) {
     if (OverlaySurface* surface = findSurface(m_drag.surfaceOutputName);
         surface != nullptr && surface->lassoBox != nullptr) {
       surface->lassoBox->setVisible(false);
     }
+  } else if (m_drag.mode == DragMode::ToolbarMove && owner != nullptr) {
+    owner->toolbarX = m_drag.initialToolbarX;
+    owner->toolbarY = m_drag.initialToolbarY;
+  } else if (m_drag.mode == DragMode::InspectorMove && owner != nullptr) {
+    owner->inspectorX = m_drag.initialInspectorX;
+    owner->inspectorY = m_drag.initialInspectorY;
   } else if (!m_drag.widgetId.empty()) {
     const auto restoreTransform = [this](const std::string& id, const DesktopWidgetState& initial) {
       if (DesktopWidgetState* state = findWidgetState(id); state != nullptr) {
@@ -2467,6 +2534,9 @@ void DesktopWidgetsEditor::cancelDrag() {
     }
   }
   m_drag = {};
+  if (owner != nullptr) {
+    owner->inputDispatcher.cancelPointerCapture();
+  }
   requestLayout();
 }
 
@@ -2499,9 +2569,24 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
     return false;
   }
 
-  const bool dragOwner = surface->inputDispatcher.pointerCaptured(event.source);
-  if (m_drag.mode != DragMode::None && !dragOwner) {
-    return true;
+  return dispatchPointerEvent(*surface, event);
+}
+
+bool DesktopWidgetsEditor::dispatchPointerEvent(OverlaySurface& overlay, const PointerEvent& event) {
+  auto* surface = &overlay;
+  bool dragOwner = false;
+  if (m_drag.mode != DragMode::None) {
+    OverlaySurface* owner = dragCaptureSurface();
+    if (owner == nullptr || !owner->inputDispatcher.pointerCaptured()) {
+      // A capture may have been invalidated by the dispatcher independently.
+      // Never leave a host drag that rejects every subsequent pointer event.
+      cancelDrag();
+      return true;
+    }
+    dragOwner = owner == surface && owner->inputDispatcher.pointerCaptured(event.source);
+    if (!dragOwner) {
+      return true;
+    }
   }
 
   m_currentEventOutputName = surface->outputName;
@@ -2539,18 +2624,27 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
     // area — otherwise dragging a scale handle outward (growing the widget) stops updating once the
     // pointer leaves the handle.
     if (m_drag.mode != DragMode::None) {
-      updateDrag();
+      if (surface->inputDispatcher.pointerCaptured(event.source)) {
+        updateDrag();
+      } else {
+        cancelDrag();
+      }
     }
     break;
-  case PointerEvent::Type::Button:
-    surface->inputDispatcher.pointerButton(
+  case PointerEvent::Type::Button: {
+    const bool dispatched = surface->inputDispatcher.pointerButton(
         static_cast<float>(event.sx), static_cast<float>(event.sy), event.button, event.pressed, event.serial,
         event.time, event.source
     );
-    if (!event.pressed && dragOwner && m_drag.mode != DragMode::None && event.button == BTN_LEFT) {
-      finishDrag();
+    if (dragOwner && m_drag.mode != DragMode::None) {
+      if (!dispatched && !surface->inputDispatcher.pointerCaptured(event.source)) {
+        cancelDrag();
+      } else if (dispatched && !event.pressed && event.button == BTN_LEFT) {
+        finishDrag();
+      }
     }
     break;
+  }
   case PointerEvent::Type::Axis:
     surface->inputDispatcher.pointerAxis(
         static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis, event.axisSource, event.axisValue,
@@ -2559,7 +2653,8 @@ bool DesktopWidgetsEditor::onPointerEvent(const PointerEvent& event) {
     break;
   }
 
-  if (surface->sceneRoot != nullptr && (surface->sceneRoot->layoutDirty() || surface->sceneRoot->paintDirty())) {
+  if (surface->surface != nullptr && surface->sceneRoot != nullptr
+      && (surface->sceneRoot->layoutDirty() || surface->sceneRoot->paintDirty())) {
     if (surface->sceneRoot->layoutDirty()) {
       surface->surface->requestLayout();
     } else {
@@ -2684,6 +2779,7 @@ void DesktopWidgetsEditor::onOutputChange() {
   if (!m_open) {
     return;
   }
+  cancelDrag();
   syncSurfaces();
   requestLayout();
 }
@@ -2800,8 +2896,8 @@ void DesktopWidgetsEditor::updateWallpaperPreview(OverlaySurface& surface) {
 
 void DesktopWidgetsEditor::requestLayout() {
   for (auto& surface : m_surfaces) {
+    surface->sceneRebuildRequested = true;
     if (surface->surface != nullptr) {
-      surface->sceneRebuildRequested = true;
       surface->surface->requestLayout();
     }
   }

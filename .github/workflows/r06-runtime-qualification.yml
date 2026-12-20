@@ -1,0 +1,114 @@
+name: R06 runtime qualification
+
+on:
+  push:
+    branches: [feature/redesign-r06-runtime]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+
+    steps:
+      - run: |
+          pacman -Syu --noconfirm --needed git just clang python
+          clang-format --version | grep 'version 23\.'
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Format diagnostics
+        run: |
+          just format-code
+          git diff --binary -- src lib tests > r06-format.patch
+          git diff --stat -- src lib tests
+          just format-code-check
+          test ! -s r06-format.patch
+
+      - name: Palette check
+        if: ${{ !cancelled() }}
+        run: just role-alpha-check
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: r06-format-patch
+          path: r06-format.patch
+
+  native:
+    name: Native (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+
+    container:
+      image: archlinux:latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [debug, lint, asan]
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git meson ninja pkgconf \
+            wayland wayland-protocols \
+            libglvnd freetype2 fontconfig noto-fonts \
+            cairo pango harfbuzz \
+            libxkbcommon glib2 \
+            libsecret libsodium \
+            sdbus-cpp libpipewire wireplumber polkit \
+            pam curl libwebp libjxl libsndfile librsvg \
+            libqalculate libxml2 \
+            md4c tomlplusplus libical \
+            nlohmann-json stb \
+            jemalloc just clang python
+          pacman -Q
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Create build user
+        run: |
+          useradd -m builduser
+          chown -R builduser:builduser "$GITHUB_WORKSPACE"
+
+      - name: Debug build
+        if: matrix.mode == 'debug'
+        run: su builduser -c "cd '$GITHUB_WORKSPACE' && just build"
+
+      - name: Debug tests
+        if: matrix.mode == 'debug'
+        run: su builduser -c "cd '$GITHUB_WORKSPACE' && just test debug --print-errorlogs"
+
+      - name: Lint
+        if: matrix.mode == 'lint'
+        run: |
+          clang-tidy --version | grep 'version 23\.'
+          su builduser -c "cd '$GITHUB_WORKSPACE' && just lint"
+
+      - name: ASan and UBSan build and tests
+        if: matrix.mode == 'asan'
+        run: |
+          su builduser -c "cd '$GITHUB_WORKSPACE' && \
+            meson setup build-asan --buildtype=debug -Dcpp_std=c++23 \
+              -Db_sanitize=address,undefined -Dtests=enabled -Djemalloc=disabled && \
+            meson compile -C build-asan -j 2 && \
+            UBSAN_OPTIONS=halt_on_error=1 meson test -C build-asan --no-rebuild --print-errorlogs --num-processes 2"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && matrix.mode != 'lint' }}
+        with:
+          name: r06-${{ matrix.mode }}-meson-logs
+          path: build-${{ matrix.mode }}/meson-logs/
+          if-no-files-found: warn

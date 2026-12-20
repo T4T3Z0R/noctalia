@@ -124,6 +124,7 @@ public:
   void registerIpc(IpcService& ipc);
 
 private:
+  friend struct AutoHideInputTest;
   void applyIpcVisibility(bool visible);
   void syncIdleInhibitorAnchors();
   void setInstanceIpcVisible(BarInstance& instance, bool visible);

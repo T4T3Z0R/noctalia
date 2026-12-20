@@ -57,6 +57,8 @@ public:
   void resetSelectedWidgetSettings();
 
 private:
+  friend struct DesktopWidgetsEditorDragTest;
+
   enum class ScaleCorner : std::uint8_t {
     TopLeft = 0,
     TopRight,
@@ -161,6 +163,7 @@ private:
 
   void syncSurfaces();
   void createSurface(const WaylandOutput& output);
+  void prepareSceneReplacement(OverlaySurface& surface);
   void rebuildScene(OverlaySurface& surface);
   void prepareFrame(OverlaySurface& surface, bool needsUpdate, bool needsLayout);
   void releaseWallpaperPreview(OverlaySurface& surface);
@@ -222,6 +225,9 @@ private:
   void clearSelection();
   void setSingleSelection(const std::string& id);
   void handleWidgetPress(const std::string& id);
+  void bindWidgetDrag(InputArea& area, const std::string& id);
+  OverlaySurface* dragCaptureSurface();
+  bool dispatchPointerEvent(OverlaySurface& surface, const PointerEvent& event);
 
   DesktopWidgetsEditorProfile m_profile;
   WaylandConnection* m_wayland = nullptr;

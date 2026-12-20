@@ -7,7 +7,10 @@
 #include "system/icon_resolver.h"
 #include "ui/signal.h"
 
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -57,6 +60,8 @@ public:
   float horizontalInnerPad(float scale) const;
 
 private:
+  friend struct NotificationToastActionTest;
+
   // Per-notification visual state (shared across all instances)
   struct PopupEntry {
     uint32_t notificationId = 0;
@@ -123,6 +128,8 @@ private:
     std::vector<CardState> cards;
     float lastPointerX = 0.0F;
     float lastPointerY = 0.0F;
+    // A deferred action must not keep an output instance alive.
+    std::shared_ptr<void> alive = std::make_shared<int>(0);
   };
 
   void onNotificationEvent(const Notification& n, NotificationEvent event);
@@ -136,7 +143,11 @@ private:
   void finishExitingEntryIfOrphaned(uint32_t notificationId);
   void updateInputRegion(Instance& inst) const;
   void enterInlineReplyMode(uint32_t notificationId);
-  void submitInlineReply(uint32_t notificationId, const std::string& replyText, wl_surface* sourceSurface);
+  void submitInlineReply(Instance& source, uint32_t notificationId, const std::string& replyText);
+  void deferAction(
+      Instance& source, uint32_t notificationId, std::string actionKey, std::optional<std::string> reply = std::nullopt,
+      std::function<std::string(wl_surface*)> acquireToken = {}
+  );
   void syncKeyboardInteractivity(Instance& inst) const;
   static void clearInlineReplyFocus(Instance& inst);
   static bool isInlineReplyInputArea(const Instance& inst, const InputArea* area);
@@ -225,4 +236,5 @@ private:
   std::vector<std::string> m_lastMonitorSelectors;
   bool m_followFocusedOutput = false;
   wl_output* m_focusedOutput = nullptr;
+  std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
 };

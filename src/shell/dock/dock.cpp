@@ -485,6 +485,7 @@ bool Dock::onPointerEvent(const PointerEvent& event) {
   switch (event.type) {
   case PointerEvent::Type::Enter: {
     auto* const entered = target;
+    entered->nonMousePresence.enter(event.source);
     if (event.source.isMouse()) {
       m_hoveredInstance = entered;
       entered->pointerInside = true;
@@ -500,7 +501,7 @@ bool Dock::onPointerEvent(const PointerEvent& event) {
     // Auto-hide: reveal once the pointer has dwelled on the edge trigger strip.
     if (dockPointerHideAllowed(entered->config, *entered) && entered->sceneRoot != nullptr) {
       const auto revealDelay = std::chrono::milliseconds{entered->config.autoHideRevealDelayMs};
-      if (!event.source.isMouse()
+      if (entered->nonMousePresence.active()
           || revealDelay.count() <= 0
           || (entered->hideOpacity >= 0.999F && entered->hideAnimId == 0)) {
         shell::dock::revealAutoHideDock(*entered);
@@ -516,17 +517,22 @@ bool Dock::onPointerEvent(const PointerEvent& event) {
   }
   case PointerEvent::Type::Cancel:
   case PointerEvent::Type::Leave: {
+    target->nonMousePresence.leave(event.source);
     target->inputDispatcher.pointerLeave(event.source);
-    if (event.source.isMouse() && resolveTarget() == target) {
+    if (resolveTarget() != target) {
+      return false;
+    }
+    if (event.source.isMouse()) {
       target->revealTimer.stop();
       clearHoverZoomPointer(*target);
       target->pointerInside = false;
-      if (dockPointerHideAllowed(target->config, *target) && m_popupOwnerInstance == nullptr) {
-        shell::dock::startHideFadeOut(*target);
-      }
       if (m_hoveredInstance == target) {
         m_hoveredInstance = nullptr;
       }
+    }
+    if (!target->hasAutoHideInput() && dockPointerHideAllowed(target->config, *target)
+        && m_popupOwnerInstance == nullptr) {
+      shell::dock::startHideFadeOut(*target);
     }
     break;
   }
@@ -688,7 +694,7 @@ void Dock::reevaluateSmartAutoHide() {
         needsRedraw = true;
       }
     } else if (
-        !instance->pointerInside && m_popupOwnerInstance == nullptr && (instance->hideOpacity > 0.0F || pinnedChanged)
+        !instance->hasAutoHideInput() && m_popupOwnerInstance == nullptr && (instance->hideOpacity > 0.0F || pinnedChanged)
     ) {
       shell::dock::startHideFadeOut(*instance);
       needsRedraw = true;
@@ -1037,7 +1043,7 @@ void Dock::closeItemMenu() {
     owner->surface->requestRedraw();
   }
 
-  if (owner->pointerInside
+  if (owner->hasAutoHideInput()
       || m_config == nullptr
       || owner->hideOpacity <= 0.0F
       || !dockPointerHideAllowed(owner->config, *owner)) {

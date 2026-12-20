@@ -1273,6 +1273,7 @@ if build_tests
     'desktop_entry_symlink',
     'desktop_entry_watch',
     'desktop_widget_output',
+    'desktop_widgets_editor_drag',
     'disk_mounts',
     'dock_edge_overlap',
     'dock_icon_shadow',
@@ -1322,6 +1323,7 @@ if build_tests
     'notification_history_image_bounds',
     'notification_history_utf8',
     'notification_inline_reply',
+    'notification_toast_action',
     'notification_icon_source',
     'notification_internal_history',
     'path_browse',
@@ -1354,6 +1356,8 @@ if build_tests
     'security_primitives',
     'settings_search',
     'smart_auto_hide',
+    'auto_hide_input',
+    'auto_hide_pointer_presence',
     'state_store',
     'surface_blur_region',
     'sway_ipc',
@@ -1425,6 +1429,19 @@ if build_tests
         endif
       endif
     endforeach
+  endforeach
+
+  pam_test_helper = executable('pam_test_helper',
+    sources: files('tests/pam_test_helper.cpp'),
+    include_directories: include_directories('src'),
+  )
+  foreach test_name : ['pam_authenticator', 'lockscreen_authentication']
+    auth_test_exe = executable(test_name + '_test',
+      sources: files('tests' / (test_name + '_test.cpp')),
+      dependencies: noctalia_core_dep,
+      override_options: ['b_ndebug=false'],
+    )
+    test(test_name, auth_test_exe, args: [pam_test_helper], timeout: 30)
   endforeach
 
   text_input_service_exe = executable('text_input_service_test',

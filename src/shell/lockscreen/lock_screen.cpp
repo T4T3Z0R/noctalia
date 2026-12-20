@@ -109,6 +109,9 @@ LockScreen::LockScreen() = default;
 LockScreen::~LockScreen() {
   m_aliveGuard.reset();
   invalidatePendingAuthentication();
+  if (m_authWorker.joinable()) {
+    m_authWorker.join();
+  }
   clearInstances();
   resetLockState();
 }
@@ -1433,6 +1436,7 @@ void LockScreen::onKeyboardLayoutChanged() {
 }
 
 void LockScreen::invalidatePendingAuthentication() {
+  m_authWorker.request_stop();
   ++m_authGeneration;
   m_authenticating = false;
 }
@@ -1452,7 +1456,7 @@ void LockScreen::handlePasswordEdited(const std::string& value) {
   updatePromptOnSurfaces();
 }
 
-void LockScreen::tryAuthenticate() {
+void LockScreen::tryAuthenticate(std::chrono::milliseconds timeout) {
   if (m_authenticating || !m_locked || m_unlocking) {
     return;
   }
@@ -1462,6 +1466,11 @@ void LockScreen::tryAuthenticate() {
     if (!allowEmptyPassword) {
       return;
     }
+  }
+
+  // Finish any cancelled attempt before starting another PAM transaction.
+  if (m_authWorker.joinable()) {
+    m_authWorker.join();
   }
 
   stopFingerprint();
@@ -1488,12 +1497,17 @@ void LockScreen::tryAuthenticate() {
       .userUnavailable = i18n::tr("auth.pam.user-unavailable"),
       .authenticationFailed = i18n::tr("auth.pam.authentication-failed"),
   };
-  std::thread([this, generation, password = std::move(password), authenticator,
-               pamMessages = std::move(pamMessages)] mutable {
-    const auto result = authenticator.authenticateCurrentUser(password, pamMessages);
+  const std::weak_ptr<void> guard = m_aliveGuard;
+  m_authWorker = std::jthread([this, guard, generation, timeout, password = std::move(password), authenticator,
+                              pamMessages = std::move(pamMessages)](std::stop_token stop) mutable {
+    const auto result = authenticator.authenticateCurrentUser(password, pamMessages, stop, timeout);
     clearSensitiveString(password);
-    DeferredCall::callLater([this, generation, result] { handleAuthResult(generation, result); });
-  }).detach();
+    DeferredCall::callLater([this, guard, generation, result] {
+      if (!guard.expired()) {
+        handleAuthResult(generation, result);
+      }
+    });
+  });
 }
 
 void LockScreen::handleAuthResult(std::uint64_t generation, const PamAuthenticator::Result& result) {

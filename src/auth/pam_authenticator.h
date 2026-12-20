@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+#include <stop_token>
 #include <string>
 #include <string_view>
 
@@ -17,6 +19,11 @@ public:
     std::string authenticationFailed;
   };
 
-  Result authenticateCurrentUser(std::string_view password, const Messages& messages) const;
+  static constexpr auto kDefaultTimeout = std::chrono::seconds(60);
+
+  Result authenticateCurrentUser(
+      std::string_view password, const Messages& messages, std::stop_token stop = {},
+      std::chrono::milliseconds timeout = kDefaultTimeout
+  ) const;
   static std::string currentUsername();
 };

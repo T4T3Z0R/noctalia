@@ -528,6 +528,63 @@ int main() {
     TEST_CHECK(clicks == 1);
   }
 
+  // A deferred press must remain bound to its original eligible control.
+  for (int change = 0; change < 6; ++change) {
+    for (bool motion : {false, true}) {
+      InputDispatcher dispatcher;
+      TouchScrollScene scene;
+      int originalPresses = 0;
+      int replacementPresses = 0;
+      int clicks = 0;
+      scene.row->setOnPress([&](const auto&) { ++originalPresses; });
+      scene.row->setOnClick([&](const auto&) { ++clicks; });
+      dispatcher.setSceneRoot(scene.root.get());
+      TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 1, 10, kTouch));
+      std::unique_ptr<Node> detached;
+      switch (change) {
+      case 0: scene.viewport->removeChild(scene.row).reset(); break;
+      case 1: detached = scene.viewport->removeChild(scene.row); break;
+      case 2: scene.row->setVisible(false); break;
+      case 3: scene.row->setEnabled(false); break;
+      case 4: scene.row->setPosition(50, 50); break;
+      case 5: scene.row->setAcceptedButtons(InputArea::buttonMask(BTN_RIGHT)); break;
+      }
+      auto* replacement = addArea(*scene.viewport);
+      replacement->setOnPress([&](const auto&) { ++replacementPresses; });
+      replacement->setOnClick([&](const auto&) { ++clicks; });
+      if (motion) {
+        dispatcher.pointerMotion(30, 10, 2, kTouch);
+      }
+      dispatcher.pointerButton(10, 10, BTN_LEFT, false, 3, 20, kTouch);
+      TEST_CHECK(originalPresses == 0 && replacementPresses == 0 && clicks == 0);
+      TEST_CHECK(!dispatcher.pointerCaptured());
+      // A fresh gesture may still activate the new target.
+      TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 4, 30, kTouch));
+      TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, false, 5, 40, kTouch));
+      TEST_CHECK(clicks == 1);
+    }
+  }
+
+  {
+    InputDispatcher dispatcher;
+    TouchScrollScene scene;
+    int clicks = 0;
+    auto* focused = addArea(*scene.root);
+    focused->setPosition(60, 60);
+    focused->setFocusable(true);
+    scene.row->setFocusable(true);
+    focused->setOnFocusLoss([&] {
+      scene.viewport->removeChild(scene.row).reset();
+      auto* replacement = addArea(*scene.viewport);
+      replacement->setOnClick([&](const auto&) { ++clicks; });
+    });
+    dispatcher.setSceneRoot(scene.root.get());
+    dispatcher.setFocus(focused);
+    TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 1, 10, kTouch));
+    dispatcher.pointerButton(10, 10, BTN_LEFT, false, 2, 20, kTouch);
+    TEST_CHECK(clicks == 0 && !dispatcher.pointerCaptured());
+  }
+
   {
     InputDispatcher dispatcher;
     TouchScrollScene scene;

@@ -3,6 +3,7 @@
 #include "config/config_types.h"
 #include "core/timer_manager.h"
 #include "render/scene/input_dispatcher.h"
+#include "shell/auto_hide_pointer_presence.h"
 #include "shell/dock/dock_geometry.h"
 #include "shell/dock/dock_items.h"
 #include "shell/dock/dock_model.h"
@@ -61,6 +62,10 @@ namespace shell::dock {
     float iconRenderScale = 0.0F;
     DockSnapshot snapshot;
     bool pointerInside = false;
+    AutoHidePointerPresence nonMousePresence;
+    bool hasAutoHideInput() const noexcept {
+      return pointerInside || nonMousePresence.active() || inputDispatcher.pointerInteractionActive();
+    }
     float hoverPointerMain = 0.0F;
     bool hoverPointerValid = false;
     InputArea* launcherArea = nullptr;

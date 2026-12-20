@@ -1777,7 +1777,7 @@ void Bar::reevaluateSmartAutoHide() {
         needsRedraw = true;
       }
     } else if (
-        !instance->pointerInside
+        !instance->hasAutoHideInput()
         && instance->attachedPopupCount == 0
         && !suppressAutoHide
         && (instance->hideOpacity > 0.0F || pinnedChanged)
@@ -1820,7 +1820,7 @@ void Bar::applyPendingWorkspaceReveal() {
       }
 
       revealAutoHideBar(*instance);
-      if (instance->pointerInside) {
+      if (instance->hasAutoHideInput()) {
         continue;
       }
       const bool suppressAutoHide =
@@ -1837,7 +1837,8 @@ void Bar::applyPendingWorkspaceReveal() {
 
   m_workspacePeekHideTimer.start(kWorkspacePeekHold, [this, peeked = std::move(peeked)] {
     for (BarInstance* instance : peeked) {
-      if (instance == nullptr || !instance->barConfig.isAutoHideEnabled() || instance->pointerInside) {
+      if (instance == nullptr || !instance->barConfig.isAutoHideEnabled()
+          || instance->hasAutoHideInput() || instance->attachedPopupCount > 0) {
         continue;
       }
       if (instance->barConfig.smartAutoHide && instance->smartAutoHidePinnedVisible) {
@@ -1887,7 +1888,7 @@ void Bar::reevaluateAutoHide() {
   for (const auto& instance : m_instances) {
     if (instance == nullptr
         || !barPointerHideAllowed(*instance)
-        || instance->pointerInside
+        || instance->hasAutoHideInput()
         || instance->attachedPopupCount > 0) {
       continue;
     }
@@ -1965,6 +1966,7 @@ bool Bar::isVisible() const noexcept {
 
 void Bar::clearInstancePointerState(BarInstance& instance) {
   instance.pointerInside = false;
+  instance.nonMousePresence.clear();
   instance.inputDispatcher.pointerLeave();
   if (m_hoveredInstance == &instance) {
     m_hoveredInstance = nullptr;
@@ -2238,7 +2240,7 @@ void Bar::setAttachedPanelOpen(wl_output* output, std::string_view barName, bool
       const bool suppressAutoHide =
           m_autoHideSuppressionCallback != nullptr && m_autoHideSuppressionCallback(*instance);
       const bool shouldHide = barPointerHideAllowed(*instance)
-          && !instance->pointerInside
+          && !instance->hasAutoHideInput()
           && instance->attachedPopupCount == 0
           && !suppressAutoHide;
       if (shouldHide || instance->hideOpacity < 1.0F) {
@@ -2340,7 +2342,7 @@ void Bar::endAttachedPopup(wl_surface* surface) {
   } else if (instance->pointerInside) {
     m_hoveredInstance = instance;
   }
-  if (!barPointerHideAllowed(*instance) || instance->pointerInside) {
+  if (!barPointerHideAllowed(*instance) || instance->hasAutoHideInput()) {
     return;
   }
   const bool suppressAutoHide =
@@ -3275,7 +3277,7 @@ void Bar::rebuildInstanceContents(BarInstance& instance, const BarConfig& newCon
     instance.surface->requestLayout();
   }
   if (restartHideDelay
-      && !instance.pointerInside
+      && !instance.hasAutoHideInput()
       && instance.attachedPopupCount == 0
       && barPointerHideAllowed(instance)) {
     startHideFadeOut(instance);
@@ -3333,7 +3335,7 @@ void Bar::syncBarAutoHideInputRegion(BarInstance& instance) const {
     return;
   }
   if (barConfigUsesSlideSurface(instance.barConfig)) {
-    const bool fullSurface = instance.pointerInside
+    const bool fullSurface = instance.hasAutoHideInput()
         || instance.attachedPopupCount > 0
         || instance.hideOpacity > 0.5F
         || (instance.barConfig.smartAutoHide && instance.smartAutoHidePinnedVisible);
@@ -3463,7 +3465,7 @@ void Bar::startHideFadeOut(BarInstance& instance, bool immediate) {
     if (!instance.autoHideDelayTimer.active()) {
       instance.autoHideDelayTimer.start(
           std::chrono::milliseconds(instance.barConfig.autoHideDelayMs), [this, inst = &instance] {
-            if (inst->pointerInside || inst->attachedPopupCount > 0 || !barPointerHideAllowed(*inst)) {
+            if (inst->hasAutoHideInput() || inst->attachedPopupCount > 0 || !barPointerHideAllowed(*inst)) {
               return;
             }
             const bool suppressed =
@@ -3833,6 +3835,11 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
       clearInstancePointerState(*targetInstance);
       return false;
     }
+    if (event.type == PointerEvent::Type::Enter) {
+      targetInstance->nonMousePresence.enter(event.source);
+    } else if (event.type == PointerEvent::Type::Leave || event.type == PointerEvent::Type::Cancel) {
+      targetInstance->nonMousePresence.leave(event.source);
+    }
     if (routeWidgetPopups(*targetInstance)) {
       return true;
     }
@@ -3859,6 +3866,9 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
         if (m_hoveredInstance == targetInstance) {
           m_hoveredInstance = nullptr;
         }
+      } else {
+        // The popup suppresses visibility changes, not release of the original input owner.
+        targetInstance->inputDispatcher.pointerLeave(event.source);
       }
       break;
     case PointerEvent::Type::Motion:
@@ -3908,17 +3918,21 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
       break;
     }
     targetInstance->inputDispatcher.pointerLeave(event.source);
-    if (event.source.isMouse() && instanceForSurface(event.surface) == targetInstance) {
+    if ((event.surface != nullptr ? instanceForSurface(event.surface) : m_hoveredInstance) != targetInstance) {
+      return false;
+    }
+    if (event.source.isMouse()) {
       targetInstance->pointerInside = false;
       updateAccordionExpansion(*targetInstance, nullptr);
       updateWidgetPeek(*targetInstance, nullptr);
-      const bool suppressAutoHide = m_autoHideSuppressionCallback && m_autoHideSuppressionCallback(*targetInstance);
-      if (barPointerHideAllowed(*targetInstance) && !suppressAutoHide) {
-        startHideFadeOut(*targetInstance);
-      }
       if (m_hoveredInstance == targetInstance) {
         m_hoveredInstance = nullptr;
       }
+    }
+    const bool suppressAutoHide = m_autoHideSuppressionCallback && m_autoHideSuppressionCallback(*targetInstance);
+    if (!targetInstance->hasAutoHideInput() && targetInstance->attachedPopupCount == 0
+        && barPointerHideAllowed(*targetInstance) && !suppressAutoHide) {
+      startHideFadeOut(*targetInstance);
     }
     break;
   }
@@ -4309,7 +4323,7 @@ std::string Bar::setBarAutoHideIpc(std::string_view args) {
       }
       const bool suppressAutoHide =
           (m_autoHideSuppressionCallback != nullptr) ? m_autoHideSuppressionCallback(instance) : false;
-      if (instance.pointerInside || instance.attachedPopupCount > 0 || suppressAutoHide) {
+      if (instance.hasAutoHideInput() || instance.attachedPopupCount > 0 || suppressAutoHide) {
         revealAutoHideBar(instance);
       } else {
         startHideFadeOut(instance, true);

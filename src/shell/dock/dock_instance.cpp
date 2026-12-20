@@ -122,7 +122,7 @@ namespace shell::dock {
       return;
     }
 
-    const bool revealed = (instance.pointerInside || (cfg.smartAutoHide && instance.smartAutoHidePinnedVisible))
+    const bool revealed = (instance.hasAutoHideInput() || (cfg.smartAutoHide && instance.smartAutoHidePinnedVisible))
         && !instance.revealTimer.active();
     instance.surface->setInputRegion(
         shell::dock::computeInputRegion(cfg, instance.panelGeometry, surfW, surfH, !revealed, instance.fractionalScale)
