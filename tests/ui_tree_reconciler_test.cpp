@@ -2241,8 +2241,8 @@ int main() {
   // content area [0,1], coalesced so a fast pointer never floods the plugin
   // queue; onEnter reports the same way as onMotion for the first position.
   {
-    ui::UiTreeReconciler reconciler;
     std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+    ui::UiTreeReconciler reconciler;
     reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
     Flex host;
 
@@ -2277,8 +2277,8 @@ int main() {
   // Graph: onPointerLeave is wired independently of onPointerMove and fires
   // with no arguments.
   {
-    ui::UiTreeReconciler reconciler;
     std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+    ui::UiTreeReconciler reconciler;
     reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
     Flex host;
 
@@ -2298,8 +2298,8 @@ int main() {
 
   // Graph: resizing changes the normalization basis for the same raw pixel.
   {
-    ui::UiTreeReconciler reconciler;
     std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+    ui::UiTreeReconciler reconciler;
     reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
     Flex host;
 
@@ -2326,8 +2326,8 @@ int main() {
   // Graph: removing the callback prop tears down wiring on the retained
   // wrapper instead of leaving a stale handler.
   {
-    ui::UiTreeReconciler reconciler;
     std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+    ui::UiTreeReconciler reconciler;
     reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
     Flex host;
 
@@ -2346,8 +2346,8 @@ int main() {
 
   // Graph: onPointerLeave alone still wraps the graph and reports the exit.
   {
-    ui::UiTreeReconciler reconciler;
     std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+    ui::UiTreeReconciler reconciler;
     reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
     Flex host;
 
@@ -2380,8 +2380,8 @@ int main() {
     };
 
     {
-      ui::UiTreeReconciler reconciler;
       std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+      ui::UiTreeReconciler reconciler;
       reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
       Flex host;
       ui::UiTreeNode tree = enteredGraphTree();
@@ -2396,8 +2396,8 @@ int main() {
     }
 
     {
-      ui::UiTreeReconciler reconciler;
       std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+      ui::UiTreeReconciler reconciler;
       reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
       Flex host;
       ui::UiTreeNode tree = enteredGraphTree();
@@ -2413,8 +2413,8 @@ int main() {
     }
 
     {
-      ui::UiTreeReconciler reconciler;
       std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+      ui::UiTreeReconciler reconciler;
       reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
       Flex host;
       ui::UiTreeNode tree = enteredGraphTree();
@@ -2429,8 +2429,8 @@ int main() {
     }
 
     {
-      ui::UiTreeReconciler reconciler;
       std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+      ui::UiTreeReconciler reconciler;
       reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
       Flex host;
       ui::UiTreeNode tree = enteredGraphTree();
@@ -2448,8 +2448,8 @@ int main() {
   // newest of the two always wins in the script queue, and two graphs never
   // supersede each other even when they name the same handler.
   {
-    ui::UiTreeReconciler reconciler;
     std::vector<ui::UiTreeReconciler::ControlCallback> fired;
+    ui::UiTreeReconciler reconciler;
     reconciler.setCallbackSink([&fired](const ui::UiTreeReconciler::ControlCallback& cb) { fired.push_back(cb); });
     Flex host;
 

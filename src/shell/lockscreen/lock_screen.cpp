@@ -1500,7 +1500,7 @@ void LockScreen::tryAuthenticate(std::chrono::milliseconds timeout) {
   const std::weak_ptr<void> guard = m_aliveGuard;
   m_authWorker = std::jthread([this, guard, generation, timeout, password = std::move(password), authenticator,
                               pamMessages = std::move(pamMessages)](std::stop_token stop) mutable {
-    const auto result = authenticator.authenticateCurrentUser(password, pamMessages, stop, timeout);
+    const auto result = authenticator.authenticateCurrentUser(password, pamMessages, std::move(stop), timeout);
     clearSensitiveString(password);
     DeferredCall::callLater([this, guard, generation, result] {
       if (!guard.expired()) {

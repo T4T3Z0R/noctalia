@@ -34,8 +34,12 @@ struct NotificationToastActionTest {
           .summary = "original",
           .sender = ":1.42",
           .timeout = 0,
+          .transient = true,
           .actions = {"default", "Open", "archive", "Archive", "inline-reply", "Reply"},
       });
+      // Keep history persistence out of the action-only deferred queue.
+      TEST_CHECK(manager.history().empty());
+      TEST_CHECK(DeferredCall::takePending().empty());
       NotificationToast::PopupEntry entry;
       entry.notificationId = id;
       toast->m_entries.push_back(std::move(entry));
@@ -86,6 +90,7 @@ struct NotificationToastActionTest {
           .summary = "replacement",
           .sender = ":1.42",
           .timeout = 0,
+          .transient = true,
           .actions = {"default", "Open", "archive", "Archive", "inline-reply", "Reply"},
       }) == id);
     }

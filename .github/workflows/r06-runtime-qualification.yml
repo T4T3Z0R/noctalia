@@ -11,7 +11,7 @@ jobs:
   format:
     runs-on: ubuntu-latest
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
 
     steps:
       - run: |
@@ -45,12 +45,12 @@ jobs:
     runs-on: ubuntu-latest
 
     container:
-      image: archlinux:latest
+      image: docker.io/library/archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
 
     strategy:
       fail-fast: false
       matrix:
-        mode: [debug, lint, asan]
+        mode: [debug, lint, asan, baseline-asan]
 
     defaults:
       run:
@@ -77,6 +77,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ matrix.mode == 'baseline-asan' && '848ea2dd8f6a07fcd9b84a389f03218da74739d1' || github.sha }}
+
+      - name: Verify source revision
+        env:
+          EXPECTED_SOURCE: ${{ matrix.mode == 'baseline-asan' && '848ea2dd8f6a07fcd9b84a389f03218da74739d1' || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
 
       - name: Create build user
         run: |
@@ -104,11 +110,23 @@ jobs:
             meson setup build-asan --buildtype=debug -Dcpp_std=c++23 \
               -Db_sanitize=address,undefined -Dtests=enabled -Djemalloc=disabled && \
             meson compile -C build-asan -j 2 && \
-            UBSAN_OPTIONS=halt_on_error=1 meson test -C build-asan --no-rebuild --print-errorlogs --num-processes 2"
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 meson test -C build-asan --no-rebuild --print-errorlogs --num-processes 2"
+
+      - name: Frozen baseline sanitizer control
+        if: matrix.mode == 'baseline-asan'
+        run: |
+          su builduser -c "cd '$GITHUB_WORKSPACE' && \
+            meson setup build-asan --buildtype=debug -Dcpp_std=c++23 \
+              -Db_sanitize=address,undefined -Dtests=enabled -Djemalloc=disabled && \
+            meson compile -C build-asan -j 2 && \
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 meson test -C build-asan --no-rebuild --print-errorlogs --num-processes 2 \
+              annotation_raster plugin_lifecycle ui_tree_reconciler upower_charge_limit_integration \
+              tray_registration_default_integration tray_registration_both_integration \
+              tray_external-watcher_both_integration brightness_service"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() && matrix.mode != 'lint' }}
         with:
           name: r06-${{ matrix.mode }}-meson-logs
-          path: build-${{ matrix.mode }}/meson-logs/
+          path: build-${{ matrix.mode == 'baseline-asan' && 'asan' || matrix.mode }}/meson-logs/
           if-no-files-found: warn

@@ -21,6 +21,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #ifndef NOCTALIA_PAM_HELPER
@@ -269,7 +270,7 @@ PamAuthenticator::Result PamAuthenticator::authenticateCurrentUser(
   // it the privileges their PAM stack needs without extending them to the shell.
   const auto fail = [&messages] { return Result{.success = false, .message = messages.startFailed}; };
 
-  const Deadline deadline{Clock::now() + timeout, stop};
+  const Deadline deadline{Clock::now() + timeout, std::move(stop)};
   if (!deadline.active() || password.size() > pam_helper::kMaxPasswordBytes) {
     return fail();
   }

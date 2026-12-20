@@ -227,7 +227,7 @@ private:
   void handleWidgetPress(const std::string& id);
   void bindWidgetDrag(InputArea& area, const std::string& id);
   OverlaySurface* dragCaptureSurface();
-  bool dispatchPointerEvent(OverlaySurface& surface, const PointerEvent& event);
+  bool dispatchPointerEvent(OverlaySurface& overlay, const PointerEvent& event);
 
   DesktopWidgetsEditorProfile m_profile;
   WaylandConnection* m_wayland = nullptr;

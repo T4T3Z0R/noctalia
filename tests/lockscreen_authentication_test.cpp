@@ -30,8 +30,10 @@ struct LockScreenAuthenticationTest {
     {
       auto screen = std::make_unique<LockScreen>();
       TEST_CHECK(::setenv("NOCTALIA_TEST_PAM_SCENARIO", "no-reply", 1) == 0);
+      const auto start = std::chrono::steady_clock::now();
       begin(*screen, "fixture-password", 300ms);
       screen->m_authWorker.join();
+      TEST_CHECK(std::chrono::steady_clock::now() - start >= 300ms);
       drain();
       TEST_CHECK(!screen->m_authenticating && screen->m_locked && screen->m_statusIsError);
       TEST_CHECK(::setenv("NOCTALIA_TEST_PAM_SCENARIO", "normal", 1) == 0);
@@ -66,6 +68,7 @@ struct LockScreenAuthenticationTest {
 
 int main(int argc, char** argv) {
   TEST_CHECK(argc == 2);
+  TEST_CHECK(argv[1][0] == '/');
   TEST_CHECK(::setenv("NOCTALIA_PAM_HELPER_PATH", argv[1], 1) == 0);
   LockScreenAuthenticationTest::run();
 }

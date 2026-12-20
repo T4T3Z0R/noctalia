@@ -1194,7 +1194,7 @@ if build_tests
     command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
   )
 
-  _generated_headers += [_wlr_screencopy_test_server_h, _idle_test_server_h, _text_input_test_server_h]
+  _generated_headers += [_wlr_screencopy_test_server_h, _idle_test_server_h, _text_input_test_server_h, _tablet_test_server_h]
 
   # Tests of lib/ code link only the UI library (and its codec pack).
   _ui_test_names = [
@@ -1441,7 +1441,7 @@ if build_tests
       dependencies: noctalia_core_dep,
       override_options: ['b_ndebug=false'],
     )
-    test(test_name, auth_test_exe, args: [pam_test_helper], timeout: 30)
+    test(test_name, auth_test_exe, args: [pam_test_helper.full_path()], depends: pam_test_helper, timeout: 30)
   endforeach
 
   text_input_service_exe = executable('text_input_service_test',

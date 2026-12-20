@@ -23,6 +23,7 @@ namespace {
 
 int main(int argc, char** argv) {
   TEST_CHECK(argc == 2);
+  TEST_CHECK(argv[1][0] == '/');
   TEST_CHECK(::setenv("NOCTALIA_PAM_HELPER_PATH", argv[1], 1) == 0);
   const PamAuthenticator auth;
   for (const char* mode : {"no-read", "no-reply", "partial-reply", "reply-no-exit"}) {

@@ -3,6 +3,7 @@
 #include "shell/bar/bar.h"
 #include "shell/dock/dock.h"
 #include "shell/dock/dock_instance.h"
+#include "shell/panel/panel_manager.h"
 #include "shell/wayland/layer_surface.h"
 #include "tests/test_check.h"
 #include "wayland/wayland_connection.h"
@@ -12,6 +13,7 @@
 
 struct AutoHideInputTest {
   WaylandConnection connection;
+  PanelManager panelManager;
   Bar bar;
   Dock dock;
   BarInstance* barInstance = nullptr;
