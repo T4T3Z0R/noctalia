@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - 'fix/**'
+      - feature/redesign-r06-control
     paths:
       - '.github/workflows/**'
       - '.github/scripts/**'
@@ -56,7 +57,9 @@ jobs:
             .github/workflows/update-custom.yml \
             .github/workflows/lint-control-workflows.yml \
             .github/workflows/ci.yml \
-            .github/workflows/build-arch-package.yml
+            .github/workflows/build-arch-package.yml \
+            .github/workflows/close-v4-issues.yml \
+            .github/workflows/label-issue-metadata.yml
 
       - name: Validate automation helpers
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.checkout.outcome == 'success' }}
