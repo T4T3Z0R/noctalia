@@ -757,6 +757,50 @@ jobs:
             "$RUNNER_TEMP/validation-receiver/repository" \
             "$CANDIDATE_SHA"
 
+      - name: Record exact source promotion review evidence
+        env:
+          LATEST_TAG: ${{ needs.check.outputs.latest_tag }}
+          LATEST_SHA: ${{ needs.check.outputs.latest_sha }}
+          CUSTOM_SHA: ${{ needs.check.outputs.custom_sha }}
+          CANDIDATE_SHA: ${{ needs.rebase-candidate.outputs.candidate_sha }}
+          BUNDLE_SHA256: ${{ needs.rebase-candidate.outputs.bundle_sha256 }}
+          ARTIFACT_ID: ${{ needs.rebase-candidate.outputs.artifact_id }}
+          REVIEW_ARTIFACT_ID: ${{ needs.rebase-candidate.outputs.review_artifact_id }}
+          REVIEW_MANIFEST_SHA256: ${{ needs.rebase-candidate.outputs.review_manifest_sha256 }}
+        run: |
+          set -euo pipefail
+
+          [[ "$LATEST_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+          for revision in "$LATEST_SHA" "$CUSTOM_SHA" "$CANDIDATE_SHA"
+          do
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          done
+
+          [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$REVIEW_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$REVIEW_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test "$REVIEW_ARTIFACT_ID" != "$ARTIFACT_ID"
+
+          {
+            echo '## Source promotion approval required'
+            echo "- Upstream release: $LATEST_TAG"
+            echo "- Upstream revision: $LATEST_SHA"
+            echo "- Current production: $CUSTOM_SHA"
+            echo "- Validated candidate: $CANDIDATE_SHA"
+            echo "- Candidate bundle SHA256: $BUNDLE_SHA256"
+            echo "- Candidate bundle artifact ID: $ARTIFACT_ID"
+            echo "- Review artifact ID: $REVIEW_ARTIFACT_ID"
+            echo "- Review manifest SHA256: $REVIEW_MANIFEST_SHA256"
+            echo "- Control revision: $GITHUB_SHA"
+            echo "- Review artifact: noctalia-review"
+            echo "- Download the review artifact from this workflow run."
+            echo "- Verify its manifest and inspect the complete patch before approval."
+            echo "- Pay particular attention to workflows and build/test recipes."
+            echo "- Artifacts expire after seven days."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   approval-ready:
     name: Notify source promotion approval required
     needs:
@@ -806,30 +850,10 @@ jobs:
           test -n "$PUSHOVER_APP_TOKEN"
           test -n "$PUSHOVER_USER_KEY"
 
-          {
-            echo '## Source promotion approval required'
-            echo "- Upstream release: $LATEST_TAG"
-            echo "- Upstream revision: $LATEST_SHA"
-            echo "- Current production: $CUSTOM_SHA"
-            echo "- Validated candidate: $CANDIDATE_SHA"
-            echo "- Candidate bundle SHA256: $BUNDLE_SHA256"
-            echo "- Candidate bundle artifact ID: $ARTIFACT_ID"
-            echo "- Review artifact ID: $REVIEW_ARTIFACT_ID"
-            echo "- Review manifest SHA256: $REVIEW_MANIFEST_SHA256"
-            echo "- Control revision: $GITHUB_SHA"
-            echo "- Review artifact: noctalia-review"
-            echo "- Download the review artifact from this workflow run."
-            echo "- Verify its manifest and inspect the complete patch before approval."
-            echo "- Pay particular attention to workflows and build/test recipes."
-            echo "- Artifacts expire after seven days."
-          } >> "$GITHUB_STEP_SUMMARY"
-
           message="Validated Noctalia ${LATEST_TAG} candidate ${CANDIDATE_SHA} is ready for source promotion review. Open the run to inspect the exact candidate and approve or reject promotion."
 
           response="$(
             curl --fail --silent --show-error \
-              --retry 3 \
-              --retry-all-errors \
               --max-time 30 \
               --form-string "token=${PUSHOVER_APP_TOKEN}" \
               --form-string "user=${PUSHOVER_USER_KEY}" \
@@ -848,7 +872,6 @@ jobs:
       - check
       - rebase-candidate
       - validate
-      - approval-ready
 
     if: ${{ github.repository == 'T4T3Z0R/noctalia' && github.ref == 'refs/heads/main' }}
 
@@ -1078,9 +1101,6 @@ jobs:
           elif [[ "${MARKER_RESULT}" == "failure" ]]; then
             title="Noctalia marker publication FAILED"
             message="Tablet notification was delivered for ${LATEST_TAG}, but marker publication failed. Manual review is required."
-          elif [[ "${APPROVAL_NOTIFY_RESULT}" == "failure" ]]; then
-            title="Noctalia approval notification FAILED"
-            message="Validation passed for ${LATEST_TAG}, but approval notification failed. Production promotion was blocked."
           elif [[ "${REBASE_RESULT}" == "failure" ]]; then
             title="Noctalia custom update FAILED"
             message="Rebase onto ${LATEST_TAG} failed. The existing custom branch remains unchanged."
@@ -1090,6 +1110,9 @@ jobs:
           elif [[ "${PROMOTE_RESULT}" == "failure" ]]; then
             title="Noctalia custom update FAILED"
             message="Validation passed for ${LATEST_TAG}, but promotion of custom failed. Manual review is required."
+          elif [[ "${APPROVAL_NOTIFY_RESULT}" == "failure" ]]; then
+            title="Noctalia approval notification FAILED"
+            message="Validation passed for ${LATEST_TAG}, but the optional approval alert failed. Promotion result: ${PROMOTE_RESULT}. Review the Actions run."
           fi
 
           response="$(

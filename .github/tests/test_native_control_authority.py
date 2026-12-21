@@ -82,7 +82,7 @@ class NativeControlAuthorityTests(unittest.TestCase):
             ],
             "promote": [
                 "check", "rebase-candidate",
-                "validate", "approval-ready"
+                "validate"
             ],
         }
 

@@ -260,7 +260,6 @@ class CredentialPolicyTests(unittest.TestCase):
                 "check",
                 "rebase-candidate",
                 "validate",
-                "approval-ready",
             ],
         )
 
@@ -936,7 +935,6 @@ class CredentialPolicyTests(unittest.TestCase):
                 "check",
                 "rebase-candidate",
                 "validate",
-                "approval-ready",
             ],
         }
 
@@ -1074,6 +1072,21 @@ class CredentialPolicyTests(unittest.TestCase):
 
                 self.assertNotIn("|| true", run)
 
+    def test_promotion_review_evidence_is_mandatory_and_secretless(self):
+        jobs = load_workflow((WORKFLOWS / "update-custom.yml").read_text())["jobs"]
+        review = find_step(jobs["validate"], "Record exact source promotion review evidence")
+        alert = find_step(jobs["approval-ready"], "Deliver approval-ready notification")
+        self.assertIs(review, jobs["validate"]["steps"][-1])
+        self.assertNotIn("if", review)
+        self.assertNotIn("continue-on-error", review)
+        self.assertNotIn("secrets.", str(review))
+        self.assertNotIn("curl", review["run"])
+        self.assertIn("$GITHUB_STEP_SUMMARY", review["run"])
+        self.assertNotIn("$GITHUB_STEP_SUMMARY", alert["run"])
+        self.assertNotIn("--retry", alert["run"])
+        self.assertEqual(jobs["promote"]["needs"], ["check", "rebase-candidate", "validate"])
+        self.assertEqual(jobs["promote"]["environment"], "noctalia-source-promotion")
+
     def test_approval_notification_identity(self):
         workflow = load_workflow(
             (WORKFLOWS / "update-custom.yml").read_text()
@@ -1112,7 +1125,7 @@ class CredentialPolicyTests(unittest.TestCase):
             step["run"],
         )
 
-        self.assertIn(
+        self.assertNotIn(
             "$GITHUB_STEP_SUMMARY",
             step["run"],
         )
@@ -1223,10 +1236,11 @@ class CredentialPolicyTests(unittest.TestCase):
             str(jobs["promote"]),
         )
 
-        self.assertNotIn(
-            "review_artifact_id",
-            str(jobs["validate"]),
-        )
+        review = find_step(jobs["validate"], "Record exact source promotion review evidence")
+        self.assertEqual(review["env"]["REVIEW_ARTIFACT_ID"], approval["env"]["REVIEW_ARTIFACT_ID"])
+        self.assertEqual(review["env"]["REVIEW_MANIFEST_SHA256"], approval["env"]["REVIEW_MANIFEST_SHA256"])
+        # Only the final review-summary step consumes the review artifact identity.
+        self.assertNotIn("review_artifact_id", str(jobs["validate"]["steps"][:-1]))
 
 
 POLICY_BRANCH = "control"

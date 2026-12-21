@@ -22,6 +22,8 @@ CONSUMERS = {
         "Deliver tablet-support notification",
     "approval-ready":
         "Deliver approval-ready notification",
+    "validate":
+        "Record exact source promotion review evidence",
     "notify":
         "Send Pushover notification",
 }
@@ -239,7 +241,7 @@ class NativeNotificationTests(unittest.TestCase):
         return fields
 
     def test_all_notification_success_paths(self):
-        for job in CONSUMERS:
+        for job in (name for name in CONSUMERS if name != "validate"):
             with self.subTest(job=job):
                 result, arguments, _ = (
                     self.run_notification(job)
@@ -249,7 +251,7 @@ class NativeNotificationTests(unittest.TestCase):
                 self.assert_request(arguments)
 
     def test_api_failure_responses(self):
-        for job in CONSUMERS:
+        for job in (name for name in CONSUMERS if name != "validate"):
             for response in (
                 '{"status": 0}',
                 '{"status": "1"}',
@@ -275,7 +277,7 @@ class NativeNotificationTests(unittest.TestCase):
                     self.assert_request(arguments)
 
     def test_transport_failures(self):
-        for job in CONSUMERS:
+        for job in (name for name in CONSUMERS if name != "validate"):
             for curl_exit in (22, 28):
                 with self.subTest(
                     job=job,
@@ -297,7 +299,7 @@ class NativeNotificationTests(unittest.TestCase):
                     self.assert_request(arguments)
 
     def test_missing_credentials(self):
-        for job in CONSUMERS:
+        for job in (name for name in CONSUMERS if name != "validate"):
             for credential in (
                 "PUSHOVER_APP_TOKEN",
                 "PUSHOVER_USER_KEY",
@@ -396,9 +398,12 @@ class NativeNotificationTests(unittest.TestCase):
         self.assertIn(UPSTREAM, fields["message"])
 
     def test_approval_notification_identity(self):
-        result, arguments, summary = (
-            self.run_notification("approval-ready")
-        )
+        result, arguments, _ = self.run_notification("approval-ready")
+        review, review_arguments, summary = self.run_notification("validate", overrides={
+            "PUSHOVER_APP_TOKEN": "", "PUSHOVER_USER_KEY": "",
+        })
+        self.assert_success(review)
+        self.assertIsNone(review_arguments)
 
         self.assert_success(result)
 
@@ -424,6 +429,15 @@ class NativeNotificationTests(unittest.TestCase):
         ):
             self.assertIn(identity, summary)
 
+    def test_required_review_rejects_invalid_identity_without_notification(self):
+        for name, value in (("ARTIFACT_ID", "0"), ("REVIEW_ARTIFACT_ID", "123456"),
+                            ("REVIEW_MANIFEST_SHA256", "invalid"), ("CANDIDATE_SHA", "invalid")):
+            with self.subTest(name=name):
+                result, arguments, summary = self.run_notification("validate", overrides={name: value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(arguments)
+                self.assertEqual(summary, "")
+
     def test_operational_failure_notifications(self):
         scenarios = (
             (
@@ -443,7 +457,7 @@ class NativeNotificationTests(unittest.TestCase):
                 "Noctalia marker publication FAILED",
             ),
             (
-                {"APPROVAL_NOTIFY_RESULT": "failure"},
+                {"APPROVAL_NOTIFY_RESULT": "failure", "PROMOTE_RESULT": "success"},
                 "Noctalia approval notification FAILED",
             ),
             (
