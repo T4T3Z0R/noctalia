@@ -959,6 +959,17 @@ void WaylandSeat::queueTabletDown(TabletToolState& state, zwp_tablet_tool_v2* to
     return;
   }
   state.pendingDown = false;
+  if (std::exchange(state.needsPresenceEnter, false)) {
+    state.pendingEvents.push_back(
+        PointerEvent{
+            .type = PointerEvent::Type::Enter,
+            .surface = state.surface,
+            .sx = state.x,
+            .sy = state.y,
+            .source = {PointerSource::Kind::Tablet, tool},
+        }
+    );
+  }
   state.pendingEvents.push_back(
       PointerEvent{
           .type = PointerEvent::Type::Button,
@@ -982,11 +993,13 @@ void WaylandSeat::handleTabletToolMotion(void* data, zwp_tablet_tool_v2* tool, s
   auto& state = it->second;
   state.x = wl_fixed_to_double(x);
   state.y = wl_fixed_to_double(y);
-  const bool entered = !std::exchange(state.hasPosition, true);
+  const bool firstPosition = !std::exchange(state.hasPosition, true);
+  const bool restoringPresence = std::exchange(state.needsPresenceEnter, false);
+  const bool entered = firstPosition || restoringPresence;
   state.pendingEvents.push_back(
       PointerEvent{
           .type = entered ? PointerEvent::Type::Enter : PointerEvent::Type::Motion,
-          .serial = entered ? state.proximitySerial : 0,
+          .serial = entered && !restoringPresence ? state.proximitySerial : 0,
           .surface = state.surface,
           .sx = state.x,
           .sy = state.y,
@@ -1051,6 +1064,7 @@ void WaylandSeat::awaitTabletFrame(TabletToolState& state, zwp_tablet_tool_v2* t
       state.pendingDown = false;
       state.downSerial = 0;
       state.hasPosition = state.framedPosition.has_value();
+      state.needsPresenceEnter = true;
       if (state.framedPosition) {
         state.x = state.framedPosition->first;
         state.y = state.framedPosition->second;

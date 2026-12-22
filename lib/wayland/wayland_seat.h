@@ -208,6 +208,7 @@ private:
     std::uint32_t proximitySerial = 0;
     std::uint32_t downSerial = 0;
     bool hasPosition = false;
+    bool needsPresenceEnter = false;
     bool tipDown = false;
     bool pendingDown = false;
     bool leaving = false;

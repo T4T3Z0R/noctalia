@@ -2,6 +2,7 @@
 #include "render/scene/input_area.h"
 #include "render/scene/input_dispatcher.h"
 #include "render/scene/node.h"
+#include "shell/auto_hide_pointer_presence.h"
 #include "tablet-test-server-protocol.h"
 #include "tests/test_check.h"
 #include "wayland/wayland_connection.h"
@@ -524,13 +525,22 @@ namespace {
   void testIncompleteTabletRelease() {
     Peer peer;
     Scene scene;
-    peer.connection.setPointerEventCallback([&](const PointerEvent& event) { scene.event(event); });
+    AutoHidePointerPresence presence;
+    peer.connection.setPointerEventCallback([&](const PointerEvent& event) {
+      if (event.type == PointerEvent::Type::Enter) {
+        presence.enter(event.source);
+      } else if (event.type == PointerEvent::Type::Leave || event.type == PointerEvent::Type::Cancel) {
+        presence.leave(event.source);
+      }
+      scene.event(event);
+    });
     peer.proximityIn(0, 0, 100);
     peer.motion(0, 24);
     peer.down(0, 101);
     peer.frame(0);
     peer.pump();
     TEST_CHECK(scene.input.pointerCaptured());
+    TEST_CHECK(presence.active());
 
     peer.motion(0, 65);
     peer.up(0);
@@ -539,16 +549,19 @@ namespace {
     TimerManager::instance().tick();
     TEST_CHECK(scene.cancels == 1 && scene.releases == 0 && scene.clicks == 0);
     TEST_CHECK(!scene.input.pointerCaptured() && peer.connection.lastInputSerial() == 0);
+    TEST_CHECK(!presence.active());
 
     peer.frame(0);
     peer.pump();
     TEST_CHECK(scene.releases == 0 && scene.clicks == 0);
+    TEST_CHECK(!presence.active());
 
     // No new proximity-in or motion is needed for a stationary subsequent contact.
     peer.down(0, 102);
     peer.frame(0);
     peer.pump();
     TEST_CHECK(scene.input.pointerCaptured());
+    TEST_CHECK(presence.active());
     peer.up(0);
     peer.pump();
     peer.frame(0);
@@ -558,6 +571,37 @@ namespace {
     TimerManager::instance().tick();
     TEST_CHECK(scene.cancels == 1 && scene.releases == 1 && scene.clicks == 1);
     TEST_CHECK(scene.click.sceneX == 24 && scene.release.sceneX == 24 && scene.release.serial == 102);
+
+    // A second interrupted contact can recover through motion alone.
+    peer.down(0, 103);
+    peer.frame(0);
+    peer.pump();
+    peer.up(0);
+    peer.pump();
+    std::this_thread::sleep_for(120ms);
+    TimerManager::instance().tick();
+    TEST_CHECK(!presence.active());
+
+    peer.motion(0, 40);
+    peer.frame(0);
+    peer.pump();
+    TEST_CHECK(presence.active());
+    TEST_CHECK(scene.clicks == 1 && scene.releases == 1);
+    TEST_CHECK(peer.connection.lastInputSerial() == 0);
+
+    // Departure of one tool must not remove another tool's presence.
+    peer.proximityIn(1, 0, 104);
+    peer.motion(1, 50);
+    peer.frame(1);
+    peer.pump();
+    peer.out(0);
+    peer.frame(0);
+    peer.pump();
+    TEST_CHECK(presence.active());
+    peer.out(1);
+    peer.frame(1);
+    peer.pump();
+    TEST_CHECK(!presence.active());
   }
 
   void testFrameInvalidation(PointerSource::Kind source, bool retireSeat) {
