@@ -2653,7 +2653,8 @@ bool DesktopWidgetsEditor::dispatchPointerEvent(OverlaySurface& overlay, const P
     break;
   }
 
-  if (surface->surface != nullptr && surface->sceneRoot != nullptr
+  if (surface->surface != nullptr
+      && surface->sceneRoot != nullptr
       && (surface->sceneRoot->layoutDirty() || surface->sceneRoot->paintDirty())) {
     if (surface->sceneRoot->layoutDirty()) {
       surface->surface->requestLayout();

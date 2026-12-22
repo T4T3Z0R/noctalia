@@ -94,7 +94,8 @@ namespace {
 
   // Both parent pipe endpoints are nonblocking; the helper keeps blocking stdio.
   template <typename Byte, typename Transfer>
-  bool transferAll(int fd, Byte* bytes, std::size_t remaining, short events, const Deadline& deadline, Transfer transfer) {
+  bool
+  transferAll(int fd, Byte* bytes, std::size_t remaining, short events, const Deadline& deadline, Transfer transfer) {
     while (remaining > 0 && deadline.active()) {
       const ssize_t n = transfer(fd, bytes, remaining);
       if (n > 0) {
@@ -136,7 +137,8 @@ namespace {
 
   void reapHelper(pid_t pid) {
     int status = 0;
-    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
   }
 
   void terminateHelper(pid_t pid) {

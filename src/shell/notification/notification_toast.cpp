@@ -2848,9 +2848,8 @@ InputArea* NotificationToast::buildCard(
           .horizontalPadding = Style::spaceSm * scale,
           .frameVisible = true,
           .flexGrow = 1.0F,
-          .onSubmit = [this, id = entry.notificationId, source](const std::string& text) {
-            submitInlineReply(*source, id, text);
-          },
+          .onSubmit = [this, id = entry.notificationId,
+                       source](const std::string& text) { submitInlineReply(*source, id, text); },
           .configure =
               [this, replyNotificationId, replyTotalDuration](Input& input) {
                 InputArea* const replyInputArea = input.inputArea();
@@ -3055,7 +3054,8 @@ void NotificationToast::deferAction(
       if (owner.expired() || instance.expired()) {
         return false;
       }
-      if (sourceInstance->surface == nullptr || sourceInstance->surface->wlSurface() != surface
+      if (sourceInstance->surface == nullptr
+          || sourceInstance->surface->wlSurface() != surface
           || m_notifications == nullptr) {
         return false;
       }
@@ -3066,7 +3066,8 @@ void NotificationToast::deferAction(
       }
       const auto& active = m_notifications->all();
       const auto current = std::ranges::find(active, notificationId, &Notification::id);
-      return current != active.end() && current->receivedTime == received
+      return current != active.end()
+          && current->receivedTime == received
           && hasNotificationAction(current->actions, actionKey);
     };
     if (!valid()) {
@@ -3082,9 +3083,8 @@ void NotificationToast::deferAction(
     if (!valid()) {
       return;
     }
-    const bool invoked = reply.has_value()
-        ? m_notifications->invokeInlineReply(notificationId, *reply, token, true)
-        : m_notifications->invokeAction(notificationId, actionKey, token, true);
+    const bool invoked = reply.has_value() ? m_notifications->invokeInlineReply(notificationId, *reply, token, true)
+                                           : m_notifications->invokeAction(notificationId, actionKey, token, true);
     if (!invoked) {
       kLog.warn("notification toast: failed to invoke action '{}' for #{}", actionKey, notificationId);
     }

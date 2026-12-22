@@ -542,12 +542,24 @@ int main() {
       TEST_CHECK(dispatcher.pointerButton(10, 10, BTN_LEFT, true, 1, 10, kTouch));
       std::unique_ptr<Node> detached;
       switch (change) {
-      case 0: scene.viewport->removeChild(scene.row).reset(); break;
-      case 1: detached = scene.viewport->removeChild(scene.row); break;
-      case 2: scene.row->setVisible(false); break;
-      case 3: scene.row->setEnabled(false); break;
-      case 4: scene.row->setPosition(50, 50); break;
-      case 5: scene.row->setAcceptedButtons(InputArea::buttonMask(BTN_RIGHT)); break;
+      case 0:
+        scene.viewport->removeChild(scene.row).reset();
+        break;
+      case 1:
+        detached = scene.viewport->removeChild(scene.row);
+        break;
+      case 2:
+        scene.row->setVisible(false);
+        break;
+      case 3:
+        scene.row->setEnabled(false);
+        break;
+      case 4:
+        scene.row->setPosition(50, 50);
+        break;
+      case 5:
+        scene.row->setAcceptedButtons(InputArea::buttonMask(BTN_RIGHT));
+        break;
       }
       auto* replacement = addArea(*scene.viewport);
       replacement->setOnPress([&](const auto&) { ++replacementPresses; });

@@ -1837,8 +1837,10 @@ void Bar::applyPendingWorkspaceReveal() {
 
   m_workspacePeekHideTimer.start(kWorkspacePeekHold, [this, peeked = std::move(peeked)] {
     for (BarInstance* instance : peeked) {
-      if (instance == nullptr || !instance->barConfig.isAutoHideEnabled()
-          || instance->hasAutoHideInput() || instance->attachedPopupCount > 0) {
+      if (instance == nullptr
+          || !instance->barConfig.isAutoHideEnabled()
+          || instance->hasAutoHideInput()
+          || instance->attachedPopupCount > 0) {
         continue;
       }
       if (instance->barConfig.smartAutoHide && instance->smartAutoHidePinnedVisible) {
@@ -3930,8 +3932,10 @@ bool Bar::onPointerEvent(const PointerEvent& event) {
       }
     }
     const bool suppressAutoHide = m_autoHideSuppressionCallback && m_autoHideSuppressionCallback(*targetInstance);
-    if (!targetInstance->hasAutoHideInput() && targetInstance->attachedPopupCount == 0
-        && barPointerHideAllowed(*targetInstance) && !suppressAutoHide) {
+    if (!targetInstance->hasAutoHideInput()
+        && targetInstance->attachedPopupCount == 0
+        && barPointerHideAllowed(*targetInstance)
+        && !suppressAutoHide) {
       startHideFadeOut(*targetInstance);
     }
     break;

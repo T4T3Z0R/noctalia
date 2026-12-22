@@ -530,7 +530,8 @@ bool Dock::onPointerEvent(const PointerEvent& event) {
         m_hoveredInstance = nullptr;
       }
     }
-    if (!target->hasAutoHideInput() && dockPointerHideAllowed(target->config, *target)
+    if (!target->hasAutoHideInput()
+        && dockPointerHideAllowed(target->config, *target)
         && m_popupOwnerInstance == nullptr) {
       shell::dock::startHideFadeOut(*target);
     }
@@ -694,7 +695,9 @@ void Dock::reevaluateSmartAutoHide() {
         needsRedraw = true;
       }
     } else if (
-        !instance->hasAutoHideInput() && m_popupOwnerInstance == nullptr && (instance->hideOpacity > 0.0F || pinnedChanged)
+        !instance->hasAutoHideInput()
+        && m_popupOwnerInstance == nullptr
+        && (instance->hideOpacity > 0.0F || pinnedChanged)
     ) {
       shell::dock::startHideFadeOut(*instance);
       needsRedraw = true;

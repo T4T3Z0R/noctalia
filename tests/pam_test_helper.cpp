@@ -23,8 +23,10 @@ int main() {
   }
   std::uint8_t version = 0;
   std::uint32_t length = 0;
-  if (!pam_helper::readAll(STDIN_FILENO, &version, sizeof(version)) || version != pam_helper::kProtocolVersion
-      || !pam_helper::readAll(STDIN_FILENO, &length, sizeof(length)) || length > pam_helper::kMaxPasswordBytes) {
+  if (!pam_helper::readAll(STDIN_FILENO, &version, sizeof(version))
+      || version != pam_helper::kProtocolVersion
+      || !pam_helper::readAll(STDIN_FILENO, &length, sizeof(length))
+      || length > pam_helper::kMaxPasswordBytes) {
     return pam_helper::kExitProtocolError;
   }
   std::string password(length, '\0');

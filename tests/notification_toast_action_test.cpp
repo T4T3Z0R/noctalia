@@ -29,14 +29,16 @@ struct NotificationToastActionTest {
 
     Fixture() {
       toast->m_notifications = &manager;
-      id = manager.addOrReplace(NotificationRequest{
-          .appName = "toast-test",
-          .summary = "original",
-          .sender = ":1.42",
-          .timeout = 0,
-          .transient = true,
-          .actions = {"default", "Open", "archive", "Archive", "inline-reply", "Reply"},
-      });
+      id = manager.addOrReplace(
+          NotificationRequest{
+              .appName = "toast-test",
+              .summary = "original",
+              .sender = ":1.42",
+              .timeout = 0,
+              .transient = true,
+              .actions = {"default", "Open", "archive", "Archive", "inline-reply", "Reply"},
+          }
+      );
       // Keep history persistence out of the action-only deferred queue.
       TEST_CHECK(manager.history().empty());
       TEST_CHECK(DeferredCall::takePending().empty());
@@ -44,20 +46,22 @@ struct NotificationToastActionTest {
       entry.notificationId = id;
       toast->m_entries.push_back(std::move(entry));
       addInstance();
-      manager.setActionInvokeCallback([this](uint32_t invoked, const std::string& key, const std::string& activation,
-                                             const std::string& sender) {
-        TEST_CHECK(invoked == id && sender == ":1.42");
-        ++actions;
-        action = key;
-        token = activation;
-      });
-      manager.setReplyCallback([this](uint32_t invoked, const std::string& reply, const std::string& activation,
-                                      const std::string& sender) {
-        TEST_CHECK(invoked == id && sender == ":1.42");
-        ++replies;
-        text = reply;
-        token = activation;
-      });
+      manager.setActionInvokeCallback(
+          [this](uint32_t invoked, const std::string& key, const std::string& activation, const std::string& sender) {
+            TEST_CHECK(invoked == id && sender == ":1.42");
+            ++actions;
+            action = key;
+            token = activation;
+          }
+      );
+      manager.setReplyCallback(
+          [this](uint32_t invoked, const std::string& reply, const std::string& activation, const std::string& sender) {
+            TEST_CHECK(invoked == id && sender == ":1.42");
+            ++replies;
+            text = reply;
+            token = activation;
+          }
+      );
     }
 
     void addInstance() {
@@ -84,23 +88,27 @@ struct NotificationToastActionTest {
     }
 
     void replace() {
-      TEST_CHECK(manager.addOrReplace(NotificationRequest{
-          .replacesId = id,
-          .appName = "toast-test",
-          .summary = "replacement",
-          .sender = ":1.42",
-          .timeout = 0,
-          .transient = true,
-          .actions = {"default", "Open", "archive", "Archive", "inline-reply", "Reply"},
-      }) == id);
+      TEST_CHECK(
+          manager.addOrReplace(
+              NotificationRequest{
+                  .replacesId = id,
+                  .appName = "toast-test",
+                  .summary = "replacement",
+                  .sender = ":1.42",
+                  .timeout = 0,
+                  .transient = true,
+                  .actions = {"default", "Open", "archive", "Archive", "inline-reply", "Reply"},
+              }
+          )
+          == id
+      );
     }
 
-    void click(
-        std::string key, std::optional<std::string> reply = std::nullopt, std::function<void()> duringToken = {}
-    ) {
+    void
+    click(std::string key, std::optional<std::string> reply = std::nullopt, std::function<void()> duringToken = {}) {
       auto* area = static_cast<InputArea*>(instance->cards.front().cardNode);
-      area->setOnClick([this, key = std::move(key), reply = std::move(reply), duringToken = std::move(duringToken)](
-                           const InputArea::PointerData&) {
+      area->setOnClick([this, key = std::move(key), reply = std::move(reply),
+                        duringToken = std::move(duringToken)](const InputArea::PointerData&) {
         toast->deferAction(*instance, id, key, reply, [this, duringToken](wl_surface*) {
           ++requests;
           if (duringToken) {
@@ -111,13 +119,15 @@ struct NotificationToastActionTest {
       });
       toast->onPointerEvent(PointerEvent{.type = PointerEvent::Type::Enter, .sx = 20, .sy = 20});
       for (const bool pressed : {true, false}) {
-        TEST_CHECK(toast->onPointerEvent(PointerEvent{
-            .type = PointerEvent::Type::Button,
-            .sx = 20,
-            .sy = 20,
-            .button = BTN_LEFT,
-            .pressed = pressed,
-        }));
+        TEST_CHECK(toast->onPointerEvent(
+            PointerEvent{
+                .type = PointerEvent::Type::Button,
+                .sx = 20,
+                .sy = 20,
+                .button = BTN_LEFT,
+                .pressed = pressed,
+            }
+        ));
       }
       TEST_CHECK(requests == 0 && actions == 0 && replies == 0);
     }
@@ -192,9 +202,7 @@ struct NotificationToastActionTest {
     }
     {
       Fixture f;
-      f.click("default", std::nullopt, [&f] {
-        TEST_CHECK(f.manager.close(f.id, CloseReason::Expired));
-      });
+      f.click("default", std::nullopt, [&f] { TEST_CHECK(f.manager.close(f.id, CloseReason::Expired)); });
       drain();
       TEST_CHECK(f.requests == 1 && f.actions == 0);
     }

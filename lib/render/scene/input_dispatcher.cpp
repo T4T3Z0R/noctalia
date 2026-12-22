@@ -180,9 +180,12 @@ void InputDispatcher::pointerMotion(float x, float y, std::uint32_t serial, Poin
 
     InputArea* area = std::abs(dy) >= std::abs(dx) ? m_touchGesture.verticalArea : m_touchGesture.horizontalArea;
     auto gesture = std::exchange(m_touchGesture, {});
-    const auto axis = std::abs(dy) >= std::abs(dx) ? InputArea::TouchScrollAxis::Vertical
-                                                   : InputArea::TouchScrollAxis::Horizontal;
-    if (area != nullptr && area->enabled() && nodeVisibleInScene(area) && area->touchScrollAxis() == axis
+    const auto axis =
+        std::abs(dy) >= std::abs(dx) ? InputArea::TouchScrollAxis::Vertical : InputArea::TouchScrollAxis::Horizontal;
+    if (area != nullptr
+        && area->enabled()
+        && nodeVisibleInScene(area)
+        && area->touchScrollAxis() == axis
         && nodeAttachedToRoot(gesture.pressArea, area)) {
       m_capturedArea = area;
       m_captureSource = source;
@@ -228,8 +231,10 @@ bool InputDispatcher::dispatchPointerButton(
     retainedTarget->observeDestruction(replayLifetime, [&retainedTarget](InputArea*) { retainedTarget = nullptr; });
   }
   const auto eligibleReplay = [&] {
-    return !replay || (retainedTarget != nullptr && isAttachedToScene(retainedTarget)
-                       && inputAreaAcceptingButton(findInputAreaAt(x, y), button) == retainedTarget);
+    return !replay
+        || (retainedTarget != nullptr
+            && isAttachedToScene(retainedTarget)
+            && inputAreaAcceptingButton(findInputAreaAt(x, y), button) == retainedTarget);
   };
   pruneDetachedAreas();
   if (!eligibleReplay()) {
@@ -244,8 +249,7 @@ bool InputDispatcher::dispatchPointerButton(
     }
     auto gesture = std::exchange(m_touchGesture, {});
     if (!dispatchPointerButton(
-            gesture.pressX, gesture.pressY, button, true, gesture.serial, gesture.time, source, false,
-            gesture.pressArea
+            gesture.pressX, gesture.pressY, button, true, gesture.serial, gesture.time, source, false, gesture.pressArea
         )) {
       return false;
     }

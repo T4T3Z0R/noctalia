@@ -60,15 +60,17 @@ struct AutoHideInputTest {
 
   void event(PointerEvent::Type type, PointerSource source, bool pressed = false) {
     const auto send = [&](auto& host, wl_surface* surface) {
-      host.onPointerEvent(PointerEvent{
-          .type = type,
-          .surface = surface,
-          .sx = 10.0,
-          .sy = 10.0,
-          .button = BTN_LEFT,
-          .pressed = pressed,
-          .source = source,
-      });
+      host.onPointerEvent(
+          PointerEvent{
+              .type = type,
+              .surface = surface,
+              .sx = 10.0,
+              .sy = 10.0,
+              .button = BTN_LEFT,
+              .pressed = pressed,
+              .source = source,
+          }
+      );
     };
     send(bar, barSurface);
     send(dock, dockSurface);

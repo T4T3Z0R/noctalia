@@ -58,15 +58,18 @@ struct DesktopWidgetsEditorDragTest {
     }
 
     void event(PointerEvent::Type type, PointerSource source, double x, double y, bool pressed = false) {
-      TEST_CHECK(editor.dispatchPointerEvent(*surface, PointerEvent{
-          .type = type,
-          .serial = 1,
-          .sx = x,
-          .sy = y,
-          .button = BTN_LEFT,
-          .pressed = pressed,
-          .source = source,
-      }));
+      TEST_CHECK(editor.dispatchPointerEvent(
+          *surface,
+          PointerEvent{
+              .type = type,
+              .serial = 1,
+              .sx = x,
+              .sy = y,
+              .button = BTN_LEFT,
+              .pressed = pressed,
+              .source = source,
+          }
+      ));
     }
 
     void press(PointerSource source) {

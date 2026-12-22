@@ -13,7 +13,8 @@ using namespace std::chrono_literals;
 
 namespace {
   const PamAuthenticator::Messages kMessages{
-      .startFailed = "start failed", .userUnavailable = "user unavailable", .authenticationFailed = "retry"};
+      .startFailed = "start failed", .userUnavailable = "user unavailable", .authenticationFailed = "retry"
+  };
 
   void noChildren() {
     int status = 0;
@@ -28,9 +29,8 @@ int main(int argc, char** argv) {
   const PamAuthenticator auth;
   for (const char* mode : {"no-read", "no-reply", "partial-reply", "reply-no-exit"}) {
     TEST_CHECK(::setenv("NOCTALIA_TEST_PAM_SCENARIO", mode, 1) == 0);
-    const std::string password = std::string_view(mode) == "no-read"
-        ? std::string(pam_helper::kMaxPasswordBytes, 'x')
-        : "fixture-password";
+    const std::string password =
+        std::string_view(mode) == "no-read" ? std::string(pam_helper::kMaxPasswordBytes, 'x') : "fixture-password";
     const auto start = std::chrono::steady_clock::now();
     const auto result = auth.authenticateCurrentUser(password, kMessages, {}, 300ms);
     const auto elapsed = std::chrono::steady_clock::now() - start;
@@ -43,9 +43,8 @@ int main(int argc, char** argv) {
   }
   for (const char* mode : {"wrong-version", "wrong-exit", "close-input"}) {
     TEST_CHECK(::setenv("NOCTALIA_TEST_PAM_SCENARIO", mode, 1) == 0);
-    const std::string password = std::string_view(mode) == "close-input"
-        ? std::string(pam_helper::kMaxPasswordBytes, 'x')
-        : "fixture-password";
+    const std::string password =
+        std::string_view(mode) == "close-input" ? std::string(pam_helper::kMaxPasswordBytes, 'x') : "fixture-password";
     TEST_CHECK(!auth.authenticateCurrentUser(password, kMessages, {}, 3s).success);
     noChildren();
   }

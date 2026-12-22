@@ -53,7 +53,8 @@ struct TrayServiceProbeTest {
     const auto id = TrayService::canonicalItemId("__path_only__", path);
     TEST_CHECK(!tray.ensureItemProxy(id));
     TEST_CHECK(drainUntil(bus, [&] {
-      return tray.m_itemProxies.contains(id) && tray.m_pathOnlyResolutionsInFlight.empty()
+      return tray.m_itemProxies.contains(id)
+          && tray.m_pathOnlyResolutionsInFlight.empty()
           && tray.m_pendingProbes.empty();
     }));
     TEST_CHECK(tray.m_items.at(id).busName == name);
@@ -68,9 +69,7 @@ struct TrayServiceProbeTest {
       TEST_CHECK(!success);
       ++failureCount;
     }));
-    TEST_CHECK(drainUntil(bus, [&] {
-      return successCount == 1 && failureCount == 1 && tray.m_pendingProbes.empty();
-    }));
+    TEST_CHECK(drainUntil(bus, [&] { return successCount == 1 && failureCount == 1 && tray.m_pendingProbes.empty(); }));
 
     // Complete a reply without draining its deferred proxy destruction.
     // Then leave a second probe in flight and retire the service.

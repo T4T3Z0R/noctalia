@@ -653,7 +653,8 @@ void TrayService::startAsWatcherOwner() {
     msg >> serviceOrPath;
     const char* sender = msg.getSender();
     msg.createReply().send();
-    defer([this, serviceOrPath = std::move(serviceOrPath), senderBusName = std::string(sender != nullptr ? sender : "")] {
+    defer([this, serviceOrPath = std::move(serviceOrPath),
+           senderBusName = std::string(sender != nullptr ? sender : "")] {
       onRegisterStatusNotifierItem(serviceOrPath, senderBusName);
     });
   };
@@ -859,9 +860,7 @@ std::function<void()> TrayService::guarded(std::function<void()> callback) const
   };
 }
 
-void TrayService::defer(std::function<void()> callback) const {
-  DeferredCall::callLater(guarded(std::move(callback)));
-}
+void TrayService::defer(std::function<void()> callback) const { DeferredCall::callLater(guarded(std::move(callback))); }
 
 void TrayService::setChangeCallback(ChangeCallback callback) { m_changeCallback = std::move(callback); }
 
@@ -1631,8 +1630,7 @@ bool TrayService::startItemProbe(
         .withTimeout(timeout)
         .withArguments(kItemInterface)
         .uponReplyInvoke([this, alive, probeId, busName, objectPath, reply = std::move(reply)](
-                             std::optional<sdbus::Error> error,
-                             const std::map<std::string, sdbus::Variant>& properties
+                             std::optional<sdbus::Error> error, const std::map<std::string, sdbus::Variant>& properties
                          ) {
           if (alive.expired()) {
             return;
@@ -1729,19 +1727,17 @@ void TrayService::scheduleMetadataRefreshRetry(const std::string& itemId, int re
 
   // Let the in-flight GetAll finish (or time out) before judging readiness.
   const auto delay = kItemPropertyTimeout + std::chrono::milliseconds(100);
-  TimerManager::instance().start(
-      0, delay, guarded([this, itemId, retriesRemaining] {
-        auto it = m_items.find(itemId);
-        if (it == m_items.end()) {
-          return;
-        }
-        if (isMetadataReady(it->second)) {
-          return;
-        }
-        refreshItemMetadata(itemId);
-        scheduleMetadataRefreshRetry(itemId, retriesRemaining - 1);
-      })
-  );
+  TimerManager::instance().start(0, delay, guarded([this, itemId, retriesRemaining] {
+                                   auto it = m_items.find(itemId);
+                                   if (it == m_items.end()) {
+                                     return;
+                                   }
+                                   if (isMetadataReady(it->second)) {
+                                     return;
+                                   }
+                                   refreshItemMetadata(itemId);
+                                   scheduleMetadataRefreshRetry(itemId, retriesRemaining - 1);
+                                 }));
 }
 
 bool TrayService::isMetadataReady(const TrayItemInfo& item) const {
