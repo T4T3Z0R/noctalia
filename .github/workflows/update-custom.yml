@@ -988,10 +988,40 @@ jobs:
 
           expected_archive="${EXPECTED_CUSTOM_SHA}"$'\t'"${archive_ref}"
 
+          report_push_failure() {
+            local ref="$1" expected="$2" previous="$3"
+            local observed state
+
+            if ! observed="$(timeout 30s git ls-remote --refs origin "$ref")"; then
+              state="observation unavailable"
+            elif [[ "$observed" == "$expected" ]]; then
+              state="requested revision observed"
+            elif [[ -z "$observed" ]]; then
+              state="reference absent"
+            elif [[ -n "$previous" && "$observed" == "$previous" ]]; then
+              state="predecessor observed"
+            else
+              state="different reference state observed"
+            fi
+
+            printf 'Push failed: %s: %s. Manual review required.\n' \
+              "$ref" "$state" >&2
+
+            {
+              echo "## Incomplete promotion verification"
+              echo "- Reference: $ref"
+              echo "- Observation: $state"
+              echo "- Manual review required; no automatic retry."
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
           if [[ -z "$archive_record" ]]; then
-            CUSTOM_GIT_ROLE=retention authenticated_git push origin \
+            if ! CUSTOM_GIT_ROLE=retention authenticated_git push origin \
               "$EXPECTED_CUSTOM_SHA:$archive_ref" \
-              "--force-with-lease=$archive_ref:"
+              "--force-with-lease=$archive_ref:"; then
+              report_push_failure "$archive_ref" "$expected_archive" ""
+              exit 1
+            fi
           elif [[ "$archive_record" != "$expected_archive" ]]; then
             echo "Existing rollback archive has incorrect identity." >&2
             exit 1
@@ -1011,9 +1041,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           # Retention must succeed before production mutation.
-          authenticated_git push origin \
+          if ! authenticated_git push origin \
             "$CANDIDATE_SHA:refs/heads/custom" \
-            "--force-with-lease=refs/heads/custom:$EXPECTED_CUSTOM_SHA"
+            "--force-with-lease=refs/heads/custom:$EXPECTED_CUSTOM_SHA"; then
+            report_push_failure "$production_ref" \
+              "${CANDIDATE_SHA}"$'\t'"${production_ref}" \
+              "${EXPECTED_CUSTOM_SHA}"$'\t'"${production_ref}"
+            exit 1
+          fi
 
           # Verify the resulting remote state rather than
           # relying exclusively on the push exit status.
@@ -1109,7 +1144,7 @@ jobs:
             message="Source validation (formatting, build, tests, or lint) for ${LATEST_TAG} failed. The existing custom branch remains unchanged."
           elif [[ "${PROMOTE_RESULT}" == "failure" ]]; then
             title="Noctalia custom update FAILED"
-            message="Validation passed for ${LATEST_TAG}, but promotion of custom failed. Manual review is required."
+            message="Validation passed for ${LATEST_TAG}, but promotion verification did not complete. Review the observed reference state before retrying."
           elif [[ "${APPROVAL_NOTIFY_RESULT}" == "failure" ]]; then
             title="Noctalia approval notification FAILED"
             message="Validation passed for ${LATEST_TAG}, but the optional approval alert failed. Promotion result: ${PROMOTE_RESULT}. Review the Actions run."

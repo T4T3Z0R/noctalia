@@ -255,6 +255,18 @@ if (
 
     sys.exit(0)
 
+race = os.environ.get("FIXTURE_RACE")
+if "push" in args and (
+    (race == "lost-archive" and any(
+        ":refs/heads/archive/" in arg for arg in args
+    ))
+    or (race == "lost-production" and any(
+        arg.endswith(":refs/heads/custom") for arg in args
+    ))
+):
+    result = subprocess.run([real, *args])
+    sys.exit(result.returncode or 1)
+
 os.execv(real, [real, *args])
 '''
     )
@@ -565,6 +577,22 @@ os.execv(real, [real, *args])
     assert read_ref(production_ref) == old
     assert read_ref(archive_ref) == old
     print("PASS: Control advance after retention blocks promotion, preserves archive.")
+
+    reset_remote()
+    result = run_promotion("lost-archive-reply", race="lost-archive")
+    assert result.returncode != 0
+    assert read_ref(archive_ref) == old
+    assert read_ref(production_ref) == old
+    assert "requested revision observed" in result.stderr
+    print("PASS: Lost archive reply reported without further writes.")
+
+    reset_remote()
+    result = run_promotion("lost-production-reply", race="lost-production")
+    assert result.returncode != 0
+    assert read_ref(archive_ref) == old
+    assert read_ref(production_ref) == candidate
+    assert "requested revision observed" in result.stderr
+    print("PASS: Lost promotion reply reports observed candidate.")
 
     marker_ref = "refs/heads/automation/upstream-tablet-detected"
 
