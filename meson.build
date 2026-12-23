@@ -1453,6 +1453,7 @@ if build_tests
 
   tablet_input_exe = executable('wayland_tablet_input_test',
     sources: files('tests/wayland_tablet_input_test.cpp') + [_tablet_test_server_h],
+    include_directories: include_directories('src'),
     dependencies: [_ui_test_dep, wayland_server_dep, dependency('threads')],
     override_options: ['b_ndebug=false'],
   )
