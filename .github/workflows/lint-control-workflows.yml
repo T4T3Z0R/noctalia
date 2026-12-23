@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - 'fix/**'
+      - feature/redesign-r06-control
     paths:
       - '.github/workflows/**'
       - '.github/scripts/**'
