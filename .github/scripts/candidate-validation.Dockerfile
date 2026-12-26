@@ -1,4 +1,4 @@
-FROM docker.io/library/archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+FROM ghcr.io/archlinux/archlinux@sha256:1b2a9bffe7068f1fdfddec3e2db27dbfe760114209cf4821c32c00d3baab1f13
 
 RUN pacman -Syu --noconfirm --needed \
         base-devel git meson ninja pkgconf \
@@ -12,7 +12,7 @@ RUN pacman -Syu --noconfirm --needed \
         libqalculate libxml2 \
         md4c tomlplusplus libical \
         nlohmann-json stb \
-        jemalloc just clang clang22 \
+        jemalloc just clang \
     && pacman -Scc --noconfirm \
     && groupadd --gid 20000 builduser \
     && useradd --uid 20000 --gid 20000 \

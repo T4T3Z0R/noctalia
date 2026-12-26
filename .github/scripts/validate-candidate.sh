@@ -216,7 +216,7 @@ docker run \
         list="$(mktemp)"
         trap "rm -f -- \"$list\"" EXIT
 
-        find src tests \
+        find src lib tests \
             \( -name "*.cpp" -o -name "*.h" \) \
             -type f -print0 > "$list"
 
@@ -224,9 +224,14 @@ docker run \
 
         (( ${#files[@]} > 0 ))
 
-        /usr/lib/llvm22/bin/clang-format \
+        clang-format --version | grep -E "version 23[.]"
+        clang-tidy --version | grep -E "version 23[.]"
+
+        clang-format \
             --dry-run -Werror "${files[@]}"
 
+        just role-alpha-check
+        just test-workflows
         just build
         just test debug --print-errorlogs
         just lint

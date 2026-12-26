@@ -132,6 +132,8 @@ with tempfile.TemporaryDirectory() as temporary:
 
     (source / "src").mkdir()
     (source / "tests").mkdir()
+    (source / "lib").mkdir()
+    (source / "lib/fixture.h").write_text("#pragma once\n")
 
     (source / "src/main.cpp").write_text(
         "int main() { return 0; }\n"
@@ -190,7 +192,13 @@ echo "ISOLATION_FIXTURE_PASSED"
     )
 
     (source / "justfile").write_text(
-        '''build:
+        '''role-alpha-check:
+    echo "PALETTE_FIXTURE_PASSED"
+
+test-workflows:
+    echo "WORKFLOW_FIXTURE_PASSED"
+
+build:
     bash verify-isolation.sh
     c++ src/main.cpp -o fixture-program
 
@@ -211,7 +219,13 @@ lint:
     # Create a second candidate whose build recipe
     # deliberately fails after verifying isolation.
     (source / "justfile").write_text(
-        '''build:
+        '''role-alpha-check:
+    echo "PALETTE_FIXTURE_PASSED"
+
+test-workflows:
+    echo "WORKFLOW_FIXTURE_PASSED"
+
+build:
     bash verify-isolation.sh
     echo "INTENTIONAL_BUILD_FAILURE"
     exit 42
@@ -269,6 +283,8 @@ lint:
     assert result.returncode == 0, result.returncode
 
     assert "ISOLATION_FIXTURE_PASSED" in result.stdout
+    assert "PALETTE_FIXTURE_PASSED" in result.stdout
+    assert "WORKFLOW_FIXTURE_PASSED" in result.stdout
     assert "TEST_FIXTURE_PASSED" in result.stdout
     assert "LINT_FIXTURE_PASSED" in result.stdout
 
