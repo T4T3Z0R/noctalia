@@ -295,17 +295,23 @@ jobs:
           test -n "$PUSHOVER_USER_KEY"
 
           response="$(
-            curl --fail --silent --show-error \
-              --retry 3 \
-              --retry-all-errors \
-              --max-time 30 \
-              --form-string "token=${PUSHOVER_APP_TOKEN}" \
-              --form-string "user=${PUSHOVER_USER_KEY}" \
-              --form-string "title=Noctalia upstream tablet support" \
-              --form-string "message=Upstream ${LATEST_TAG} (${LATEST_SHA}) appears to contain tablet-v2 support. Manual patch review required." \
-              --form-string "url=${RUN_URL}" \
-              --form-string "url_title=Open GitHub Actions run" \
-              https://api.pushover.net/1/messages.json
+            jq -nc \
+              --arg title "Noctalia upstream tablet support" \
+              --arg message "Upstream ${LATEST_TAG} (${LATEST_SHA}) appears to contain tablet-v2 support. Manual patch review required." \
+              --arg url "${RUN_URL}" \
+              --arg url_title "Open GitHub Actions run" \
+              '{token: env.PUSHOVER_APP_TOKEN,
+                user: env.PUSHOVER_USER_KEY,
+                title: $title, message: $message,
+                url: $url, url_title: $url_title}' |
+              (
+                unset PUSHOVER_APP_TOKEN PUSHOVER_USER_KEY
+                curl --fail --silent --show-error \
+                  --max-time 30 \
+                  --header "Content-Type: application/json" \
+                  --data-binary @- \
+                  https://api.pushover.net/1/messages.json
+              )
           )"
 
           jq -e '.status == 1' <<< "$response" >/dev/null
@@ -685,7 +691,7 @@ jobs:
       contents: read
 
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
 
     steps:
       - name: Checkout trusted control revision
@@ -827,17 +833,23 @@ jobs:
           message="Validated Noctalia ${LATEST_TAG} candidate ${CANDIDATE_SHA} is ready for source promotion review. Open the run to inspect the exact candidate and approve or reject promotion."
 
           response="$(
-            curl --fail --silent --show-error \
-              --retry 3 \
-              --retry-all-errors \
-              --max-time 30 \
-              --form-string "token=${PUSHOVER_APP_TOKEN}" \
-              --form-string "user=${PUSHOVER_USER_KEY}" \
-              --form-string "title=Noctalia source approval required" \
-              --form-string "message=${message}" \
-              --form-string "url=${RUN_URL}" \
-              --form-string "url_title=Review validated candidate" \
-              https://api.pushover.net/1/messages.json
+            jq -nc \
+              --arg title "Noctalia source approval required" \
+              --arg message "${message}" \
+              --arg url "${RUN_URL}" \
+              --arg url_title "Review validated candidate" \
+              '{token: env.PUSHOVER_APP_TOKEN,
+                user: env.PUSHOVER_USER_KEY,
+                title: $title, message: $message,
+                url: $url, url_title: $url_title}' |
+              (
+                unset PUSHOVER_APP_TOKEN PUSHOVER_USER_KEY
+                curl --fail --silent --show-error \
+                  --max-time 30 \
+                  --header "Content-Type: application/json" \
+                  --data-binary @- \
+                  https://api.pushover.net/1/messages.json
+              )
           )"
 
           jq -e '.status == 1' <<< "$response" >/dev/null
@@ -1074,13 +1086,13 @@ jobs:
             message="The upstream release check failed before an update decision could be made."
           elif [[ "${TABLET_NOTIFY_RESULT}" == "failure" ]]; then
             title="Noctalia tablet notification FAILED"
-            message="Tablet support was detected in ${LATEST_TAG}, but notification failed. The marker was not published."
+            message="Tablet support was detected in ${LATEST_TAG}, but notification delivery was not confirmed. The marker was not published."
           elif [[ "${MARKER_RESULT}" == "failure" ]]; then
             title="Noctalia marker publication FAILED"
             message="Tablet notification was delivered for ${LATEST_TAG}, but marker publication failed. Manual review is required."
           elif [[ "${APPROVAL_NOTIFY_RESULT}" == "failure" ]]; then
             title="Noctalia approval notification FAILED"
-            message="Validation passed for ${LATEST_TAG}, but approval notification failed. Production promotion was blocked."
+            message="Validation passed for ${LATEST_TAG}, but approval notification delivery was not confirmed. Production promotion was blocked."
           elif [[ "${REBASE_RESULT}" == "failure" ]]; then
             title="Noctalia custom update FAILED"
             message="Rebase onto ${LATEST_TAG} failed. The existing custom branch remains unchanged."
@@ -1093,17 +1105,23 @@ jobs:
           fi
 
           response="$(
-            curl --fail --silent --show-error \
-              --retry 3 \
-              --retry-all-errors \
-              --max-time 30 \
-              --form-string "token=${PUSHOVER_APP_TOKEN}" \
-              --form-string "user=${PUSHOVER_USER_KEY}" \
-              --form-string "title=${title}" \
-              --form-string "message=${message}" \
-              --form-string "url=${RUN_URL}" \
-              --form-string "url_title=Open GitHub Actions run" \
-              https://api.pushover.net/1/messages.json
+            jq -nc \
+              --arg title "${title}" \
+              --arg message "${message}" \
+              --arg url "${RUN_URL}" \
+              --arg url_title "Open GitHub Actions run" \
+              '{token: env.PUSHOVER_APP_TOKEN,
+                user: env.PUSHOVER_USER_KEY,
+                title: $title, message: $message,
+                url: $url, url_title: $url_title}' |
+              (
+                unset PUSHOVER_APP_TOKEN PUSHOVER_USER_KEY
+                curl --fail --silent --show-error \
+                  --max-time 30 \
+                  --header "Content-Type: application/json" \
+                  --data-binary @- \
+                  https://api.pushover.net/1/messages.json
+              )
           )"
 
           jq -e '.status == 1' <<< "$response" >/dev/null

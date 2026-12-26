@@ -49,7 +49,14 @@ from pathlib import Path
 arguments = sys.argv[1:]
 
 Path(os.environ["CURL_RECORD"]).write_text(
-    json.dumps(arguments)
+    json.dumps({
+        "arguments": arguments,
+        "payload": json.load(sys.stdin),
+        "credential_environment": [
+            name for name in ("PUSHOVER_APP_TOKEN", "PUSHOVER_USER_KEY")
+            if name in os.environ
+        ],
+    })
 )
 
 sys.stdout.write(os.environ["CURL_RESPONSE"])
@@ -201,24 +208,25 @@ class NativeNotificationTests(unittest.TestCase):
     def assert_request(self, arguments):
         self.assertIsNotNone(arguments)
 
+        request = arguments
+        arguments = request["arguments"]
+
         self.assertIn("--fail", arguments)
+        self.assertIn("--data-binary", arguments)
+        self.assertIn("@-", arguments)
+        self.assertNotIn("--retry", arguments)
+        self.assertNotIn("--retry-all-errors", arguments)
+        self.assertEqual(request["credential_environment"], [])
+
+        self.assertNotIn(APP_TOKEN, str(arguments))
+        self.assertNotIn(USER_KEY, str(arguments))
 
         self.assertEqual(
             arguments[-1],
             "https://api.pushover.net/1/messages.json",
         )
 
-        fields = {}
-
-        for index, argument in enumerate(arguments):
-            if argument == "--form-string":
-                name, value = arguments[index + 1].split(
-                    "=", 1
-                )
-
-                self.assertNotIn(name, fields)
-
-                fields[name] = value
+        fields = request["payload"]
 
         self.assertEqual(fields["token"], APP_TOKEN)
         self.assertEqual(fields["user"], USER_KEY)
@@ -226,14 +234,7 @@ class NativeNotificationTests(unittest.TestCase):
 
         self.assertEqual(
             set(fields),
-            {
-                "token",
-                "user",
-                "title",
-                "message",
-                "url",
-                "url_title",
-            },
+            {"token", "user", "title", "message", "url", "url_title"},
         )
 
         return fields
