@@ -58,6 +58,7 @@ jobs:
       - name: Verify source revision and workflow allowlist
         run: |
           set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           workflows="$(git ls-files .github/workflows |
             grep -E '^\.github/workflows/[^/]+\.ya?ml$')"
@@ -69,7 +70,6 @@ jobs:
 
           useradd -m builduser
           chown -R builduser:builduser "$GITHUB_WORKSPACE"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Check formatting
         run: |
